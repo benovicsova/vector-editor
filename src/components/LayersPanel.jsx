@@ -1,10 +1,17 @@
 import { Layers3 } from "lucide-react";
 
-export default function LayersPanel({ shapes, setShapes, selectedId, setSelectedId }) {
+export default function LayersPanel({
+  shapes,
+  setShapes,
+  selectedId,
+  setSelectedId
+}) {
   function toggleVisible(id) {
     setShapes((prev) =>
       prev.map((shape) =>
-        shape.id === id ? { ...shape, visible: !shape.visible } : shape
+        shape.id === id
+          ? { ...shape, visible: !shape.visible }
+          : shape
       )
     );
   }
@@ -29,8 +36,8 @@ export default function LayersPanel({ shapes, setShapes, selectedId, setSelected
           <input
             type="checkbox"
             checked={shape.visible}
-            onChange={(e) => {
-              e.stopPropagation();
+            onChange={(event) => {
+              event.stopPropagation();
               toggleVisible(shape.id);
             }}
           />

@@ -1,51 +1,29 @@
-import {
-  clamp,
-  distance,
-  getBoundingBox,
-  createTriangleFromBox,
-  uid
-} from "./geometry";
+import { clamp, distance, getBoundingBox, createTriangleFromBox, uid } from "./geometry";
 
 export const ERASER_RADIUS = 22;
 export const MIN_SHAPE_SIZE = 4;
 
 export const FONT_OPTIONS = [
-  "Arial",
-  "Verdana",
-  "Tahoma",
-  "Georgia",
-  "Times New Roman",
-  "Courier New"
+  "Arial", "Verdana", "Tahoma", "Georgia", "Times New Roman", "Courier New"
 ];
 
 export function distanceToSegment(point, a, b) {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
 
-  if (dx === 0 && dy === 0) {
-    return distance(point, a);
-  }
+  if (dx === 0 && dy === 0) return distance(point, a);
 
   const t = clamp(
     ((point.x - a.x) * dx + (point.y - a.y) * dy) / (dx * dx + dy * dy),
-    0,
-    1
+    0, 1
   );
 
-  const projection = {
-    x: a.x + t * dx,
-    y: a.y + t * dy
-  };
-
-  return distance(point, projection);
+  return distance(point, { x: a.x + t * dx, y: a.y + t * dy });
 }
 
 export function isPointNearPolyline(point, points, radius) {
   if (!points || points.length === 0) return false;
-
-  if (points.length === 1) {
-    return distance(point, points[0]) <= radius;
-  }
+  if (points.length === 1) return distance(point, points[0]) <= radius;
 
   for (let i = 0; i < points.length - 1; i++) {
     if (distanceToSegment(point, points[i], points[i + 1]) <= radius) {
@@ -60,10 +38,8 @@ export function isPointInsidePolygon(point, points) {
   let inside = false;
 
   for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-    const xi = points[i].x;
-    const yi = points[i].y;
-    const xj = points[j].x;
-    const yj = points[j].y;
+    const { x: xi, y: yi } = points[i];
+    const { x: xj, y: yj } = points[j];
 
     const intersect =
       yi > point.y !== yj > point.y &&
@@ -76,39 +52,28 @@ export function isPointInsidePolygon(point, points) {
 }
 
 export function isClosedPen(shape) {
-  if (shape.type !== "pen") return false;
-  if (!shape.points || shape.points.length < 3) return false;
+  if (shape.type !== "pen" || !shape.points || shape.points.length < 3) {
+    return false;
+  }
 
-  const first = shape.points[0];
-  const last = shape.points[shape.points.length - 1];
-
-  return distance(first, last) <= 20;
+  return distance(shape.points[0], shape.points[shape.points.length - 1]) <= 20;
 }
 
 export function eraserTouchesShape(point, shape, radius) {
   const strokeWidth = Number(shape.strokeWidth) || 1;
+  const tolerance = radius + strokeWidth / 2;
 
-  if (shape.type === "pen") {
-    if (shape.fill !== "none" && isClosedPen(shape) && isPointInsidePolygon(point, shape.points)) {
+  if (shape.type === "pen" || shape.type === "line") {
+    if (shape.type === "pen" && shape.fill !== "none" &&
+        isClosedPen(shape) && isPointInsidePolygon(point, shape.points)) {
       return true;
     }
 
-    return isPointNearPolyline(point, shape.points, radius + strokeWidth / 2);
-  }
-
-  if (shape.type === "line") {
-    return isPointNearPolyline(point, shape.points, radius + strokeWidth / 2);
+    return isPointNearPolyline(point, shape.points, tolerance);
   }
 
   if (shape.type === "text") {
-    const box = getBoundingBox(shape);
-
-    return (
-      point.x >= box.x - radius &&
-      point.x <= box.x + box.w + radius &&
-      point.y >= box.y - radius &&
-      point.y <= box.y + box.h + radius
-    );
+    return pointInRect(point, getBoundingBox(shape), radius);
   }
 
   if (shape.type === "triangle" || shape.type === "quad") {
@@ -118,50 +83,42 @@ export function eraserTouchesShape(point, shape, radius) {
       return true;
     }
 
-    return isPointNearPolyline(point, closedPoints, radius + strokeWidth / 2);
+    return isPointNearPolyline(point, closedPoints, tolerance);
   }
 
   if (shape.type === "rect") {
     const box = getBoundingBox(shape);
 
-    const insideExpandedBox =
-      point.x >= box.x - radius &&
-      point.x <= box.x + box.w + radius &&
-      point.y >= box.y - radius &&
-      point.y <= box.y + box.h + radius;
-
-    if (!insideExpandedBox) return false;
+    if (!pointInRect(point, box, radius)) return false;
     if (shape.fill !== "none") return true;
 
-    const edges = [
-      [{ x: box.x, y: box.y }, { x: box.x + box.w, y: box.y }],
-      [{ x: box.x + box.w, y: box.y }, { x: box.x + box.w, y: box.y + box.h }],
-      [{ x: box.x + box.w, y: box.y + box.h }, { x: box.x, y: box.y + box.h }],
-      [{ x: box.x, y: box.y + box.h }, { x: box.x, y: box.y }]
+    const corners = [
+      { x: box.x, y: box.y },
+      { x: box.x + box.w, y: box.y },
+      { x: box.x + box.w, y: box.y + box.h },
+      { x: box.x, y: box.y + box.h },
+      { x: box.x, y: box.y }
     ];
 
-    return edges.some(([a, b]) =>
-      distanceToSegment(point, a, b) <= radius + strokeWidth / 2
-    );
+    return isPointNearPolyline(point, corners, tolerance);
   }
 
   if (shape.type === "ellipse") {
     const box = getBoundingBox(shape);
-    const cx = box.x + box.w / 2;
-    const cy = box.y + box.h / 2;
+    const { x: cx, y: cy } = getBoundsCenter(box);
     const rx = Math.max(box.w / 2, 1);
     const ry = Math.max(box.h / 2, 1);
 
     const normalized =
-      ((point.x - cx) * (point.x - cx)) / ((rx + radius) * (rx + radius)) +
-      ((point.y - cy) * (point.y - cy)) / ((ry + radius) * (ry + radius));
+      ((point.x - cx) ** 2) / ((rx + radius) ** 2) +
+      ((point.y - cy) ** 2) / ((ry + radius) ** 2);
 
     if (normalized > 1) return false;
     if (shape.fill !== "none") return true;
 
     const outline =
-      ((point.x - cx) * (point.x - cx)) / (rx * rx) +
-      ((point.y - cy) * (point.y - cy)) / (ry * ry);
+      ((point.x - cx) ** 2) / (rx ** 2) +
+      ((point.y - cy) ** 2) / (ry ** 2);
 
     return Math.abs(outline - 1) < 0.25;
   }
@@ -173,9 +130,7 @@ export function getConstrainedBox(start, current, shouldConstrain) {
   const dx = current.x - start.x;
   const dy = current.y - start.y;
 
-  if (!shouldConstrain) {
-    return { w: dx, h: dy };
-  }
+  if (!shouldConstrain) return { w: dx, h: dy };
 
   const size = Math.max(Math.abs(dx), Math.abs(dy));
 
@@ -191,25 +146,22 @@ export function constrainLinePoint(start, current, shouldConstrain) {
   const dx = current.x - start.x;
   const dy = current.y - start.y;
 
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    return { x: current.x, y: start.y };
-  }
-
-  return { x: start.x, y: current.y };
+  return Math.abs(dx) >= Math.abs(dy)
+    ? { x: current.x, y: start.y }
+    : { x: start.x, y: current.y };
 }
 
 export function isDraftLargeEnough(draft) {
   if (!draft) return false;
 
   if (draft.type === "rect" || draft.type === "ellipse") {
-    return Math.abs(draft.w) >= MIN_SHAPE_SIZE || Math.abs(draft.h) >= MIN_SHAPE_SIZE;
+    return Math.abs(draft.w) >= MIN_SHAPE_SIZE ||
+      Math.abs(draft.h) >= MIN_SHAPE_SIZE;
   }
 
   if (draft.type === "triangle-box" || draft.type === "quad-box") {
-    return (
-      Math.abs(draft.x2 - draft.x1) >= MIN_SHAPE_SIZE ||
-      Math.abs(draft.y2 - draft.y1) >= MIN_SHAPE_SIZE
-    );
+    return Math.abs(draft.x2 - draft.x1) >= MIN_SHAPE_SIZE ||
+      Math.abs(draft.y2 - draft.y1) >= MIN_SHAPE_SIZE;
   }
 
   if (draft.type === "line") {
@@ -220,12 +172,7 @@ export function isDraftLargeEnough(draft) {
 }
 
 export function getShapeCenter(shape) {
-  const box = getBoundingBox(shape);
-
-  return {
-    x: box.x + box.w / 2,
-    y: box.y + box.h / 2
-  };
+  return getBoundsCenter(getBoundingBox(shape));
 }
 
 export function getAngle(center, point) {
@@ -236,7 +183,6 @@ export function rotatePoint(point, center, angleDegrees) {
   const angle = (angleDegrees * Math.PI) / 180;
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
-
   const dx = point.x - center.x;
   const dy = point.y - center.y;
 
@@ -264,13 +210,10 @@ export function createTriangleFromDraft(draft, style) {
 
   const dx = draft.x2 - draft.x1;
   const dy = draft.y2 - draft.y1;
-
   const signX = Math.sign(dx || 1);
   const signY = Math.sign(dy || 1);
 
-  const sideFromWidth = Math.abs(dx);
-  const sideFromHeight = (Math.abs(dy) * 2) / Math.sqrt(3);
-  const side = Math.max(sideFromWidth, sideFromHeight, 1);
+  const side = Math.max(Math.abs(dx), (Math.abs(dy) * 2) / Math.sqrt(3), 1);
   const height = (Math.sqrt(3) / 2) * side;
 
   const x2 = draft.x1 + signX * side;
@@ -296,10 +239,7 @@ export function createTriangleFromDraft(draft, style) {
 }
 
 export function createQuadFromDraft(draft, style) {
-  const x1 = draft.x1;
-  const y1 = draft.y1;
-  const x2 = draft.x2;
-  const y2 = draft.y2;
+  const { x1, y1, x2, y2 } = draft;
 
   return {
     id: uid(),
@@ -318,28 +258,28 @@ export function createQuadFromDraft(draft, style) {
 
 export function moveShapeByDelta(shape, dx, dy) {
   if (shape.type === "rect" || shape.type === "ellipse" || shape.type === "text") {
-    return {
-      ...shape,
-      x: shape.x + dx,
-      y: shape.y + dy
-    };
+    return { ...shape, x: shape.x + dx, y: shape.y + dy };
   }
 
   return {
     ...shape,
-    points: shape.points.map((pt) => ({
-      x: pt.x + dx,
-      y: pt.y + dy
+    points: shape.points.map((point) => ({
+      x: point.x + dx,
+      y: point.y + dy
     }))
   };
 }
 
 export function scaleShapeFromCenter(shape, center, scale) {
+  const scalePoint = (point) => ({
+    x: center.x + (point.x - center.x) * scale,
+    y: center.y + (point.y - center.y) * scale
+  });
+
   if (shape.type === "rect" || shape.type === "ellipse") {
     return {
       ...shape,
-      x: center.x + (shape.x - center.x) * scale,
-      y: center.y + (shape.y - center.y) * scale,
+      ...scalePoint(shape),
       w: shape.w * scale,
       h: shape.h * scale
     };
@@ -348,19 +288,12 @@ export function scaleShapeFromCenter(shape, center, scale) {
   if (shape.type === "text") {
     return {
       ...shape,
-      x: center.x + (shape.x - center.x) * scale,
-      y: center.y + (shape.y - center.y) * scale,
+      ...scalePoint(shape),
       fontSize: Math.max(8, (shape.fontSize || 32) * scale)
     };
   }
 
-  return {
-    ...shape,
-    points: shape.points.map((point) => ({
-      x: center.x + (point.x - center.x) * scale,
-      y: center.y + (point.y - center.y) * scale
-    }))
-  };
+  return { ...shape, points: shape.points.map(scalePoint) };
 }
 
 export function getEditPoints(shape) {
@@ -384,9 +317,7 @@ export function getEditPoints(shape) {
     return [{ x: shape.x, y: shape.y }];
   }
 
-  if (shape.type === "line") {
-    return shape.points;
-  }
+  if (shape.type === "line") return shape.points;
 
   return shape.points || [];
 }
@@ -403,7 +334,7 @@ export function getScalePoint(shape, zoom) {
 export function getBoundsForShapes(shapes) {
   if (!shapes || shapes.length === 0) return null;
 
-  const boxes = shapes.map((shape) => getBoundingBox(shape));
+  const boxes = shapes.map(getBoundingBox);
 
   const minX = Math.min(...boxes.map((box) => box.x));
   const minY = Math.min(...boxes.map((box) => box.y));
@@ -433,50 +364,72 @@ function pointInRect(point, bounds, padding = 0) {
 }
 
 function segmentsIntersect(a, b, c, d) {
-  const cross = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const cross = (p, q, r) =>
+    (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+
   const x1 = cross(a, b, c);
   const x2 = cross(a, b, d);
   const x3 = cross(c, d, a);
   const x4 = cross(c, d, b);
-  const overlap = Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x)) <=
+
+  const overlap =
+    Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x)) <=
     Math.min(Math.max(a.x, b.x), Math.max(c.x, d.x)) &&
     Math.max(Math.min(a.y, b.y), Math.min(c.y, d.y)) <=
     Math.min(Math.max(a.y, b.y), Math.max(c.y, d.y));
-  return overlap && (x1 * x2 <= 0) && (x3 * x4 <= 0);
+
+  return overlap && x1 * x2 <= 0 && x3 * x4 <= 0;
 }
 
 function segmentIntersectsRect(a, b, bounds, padding = 0) {
-  if (pointInRect(a, bounds, padding) || pointInRect(b, bounds, padding)) return true;
+  if (pointInRect(a, bounds, padding) || pointInRect(b, bounds, padding)) {
+    return true;
+  }
+
   const x = bounds.x - padding;
   const y = bounds.y - padding;
   const w = bounds.w + 2 * padding;
   const h = bounds.h + 2 * padding;
+
   const corners = [
-    { x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }
+    { x, y },
+    { x: x + w, y },
+    { x: x + w, y: y + h },
+    { x, y: y + h }
   ];
-  return corners.some((corner, i) => segmentsIntersect(a, b, corner, corners[(i + 1) % 4]));
+
+  return corners.some((corner, i) =>
+    segmentsIntersect(a, b, corner, corners[(i + 1) % 4])
+  );
 }
 
 export function shapeIntersectsBounds(shape, bounds) {
   if (!bounds) return false;
 
-  // Freehand strokes and straight lines are selected only if the selection
-  // rectangle actually touches their path, not their large bounding box.
   if ((shape.type === "line" || shape.type === "pen") && shape.points?.length) {
-    const rotation = Number(shape.rotation) || 0;
+    const rotation = getRotation(shape);
     const center = getShapeCenter(shape);
     const points = rotation
       ? shape.points.map((point) => rotatePoint(point, center, rotation))
       : shape.points;
+
     const tolerance = Math.max((Number(shape.strokeWidth) || 1) / 2, 3);
-    if (points.length === 1) return pointInRect(points[0], bounds, tolerance);
-    for (let i = 1; i < points.length; i++) {
-      if (segmentIntersectsRect(points[i - 1], points[i], bounds, tolerance)) return true;
+
+    if (points.length === 1) {
+      return pointInRect(points[0], bounds, tolerance);
     }
+
+    for (let i = 1; i < points.length; i++) {
+      if (segmentIntersectsRect(points[i - 1], points[i], bounds, tolerance)) {
+        return true;
+      }
+    }
+
     return false;
   }
 
   const box = getBoundingBox(shape);
+
   return !(
     box.x + box.w < bounds.x ||
     box.x > bounds.x + bounds.w ||

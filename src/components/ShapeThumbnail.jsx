@@ -1,21 +1,13 @@
 import { getBoundingBox } from "../utils/geometry";
 import { pointsToPath } from "../utils/exportProject";
 
-function getStroke(shape) {
-  if (shape.stroke === "none") return "none";
-  return shape.stroke || "#1f2937";
-}
-
 function isClosedPen(shape) {
-  if (shape.type !== "pen") return false;
-  if (!shape.points || shape.points.length < 3) return false;
+  if (shape.type !== "pen" || !shape.points || shape.points.length < 3) return false;
 
   const first = shape.points[0];
   const last = shape.points[shape.points.length - 1];
-  const dx = first.x - last.x;
-  const dy = first.y - last.y;
 
-  return Math.sqrt(dx * dx + dy * dy) <= 20;
+  return Math.hypot(first.x - last.x, first.y - last.y) <= 20;
 }
 
 export default function ShapeThumbnail({ shape }) {
@@ -27,14 +19,18 @@ export default function ShapeThumbnail({ shape }) {
   const viewW = Math.max(box.w + padding * 2, 1);
   const viewH = Math.max(box.h + padding * 2, 1);
 
-  const stroke = getStroke(shape);
+  const stroke = shape.stroke || "#1f2937";
   const fill = shape.fill || "none";
-  const strokeWidth = shape.stroke === "none" ? 0 : Math.max(Number(shape.strokeWidth) || 1, 1);
+  const strokeWidth = stroke === "none" ? 0 : Math.max(Number(shape.strokeWidth) || 1, 1);
   const rotation = Number(shape.rotation) || 0;
+  const closed = isClosedPen(shape);
+
   const center = {
     x: box.x + box.w / 2,
     y: box.y + box.h / 2
   };
+
+  const style = { fill, stroke, strokeWidth };
 
   return (
     <svg
@@ -51,9 +47,7 @@ export default function ShapeThumbnail({ shape }) {
             y={Math.min(shape.y, shape.y + shape.h)}
             width={Math.abs(shape.w)}
             height={Math.abs(shape.h)}
-            fill={fill}
-            stroke={stroke}
-            strokeWidth={strokeWidth}
+            {...style}
           />
         )}
 
@@ -63,18 +57,14 @@ export default function ShapeThumbnail({ shape }) {
             cy={shape.y + shape.h / 2}
             rx={Math.abs(shape.w / 2)}
             ry={Math.abs(shape.h / 2)}
-            fill={fill}
-            stroke={stroke}
-            strokeWidth={strokeWidth}
+            {...style}
           />
         )}
 
         {(shape.type === "triangle" || shape.type === "quad") && (
           <polygon
             points={shape.points.map((point) => `${point.x},${point.y}`).join(" ")}
-            fill={fill}
-            stroke={stroke}
-            strokeWidth={strokeWidth}
+            {...style}
             strokeLinejoin="round"
             strokeLinecap="round"
           />
@@ -94,8 +84,8 @@ export default function ShapeThumbnail({ shape }) {
 
         {shape.type === "pen" && (
           <path
-            d={pointsToPath(shape.points, isClosedPen(shape))}
-            fill={isClosedPen(shape) ? fill : "none"}
+            d={pointsToPath(shape.points, closed)}
+            fill={closed ? fill : "none"}
             stroke={stroke}
             strokeWidth={strokeWidth}
             strokeLinecap="round"
@@ -107,7 +97,7 @@ export default function ShapeThumbnail({ shape }) {
           <text
             x={shape.x}
             y={shape.y}
-            fill={shape.fill && shape.fill !== "none" ? shape.fill : stroke}
+            fill={fill !== "none" ? fill : stroke}
             fontSize={shape.fontSize || 32}
             fontFamily={shape.fontFamily || "Arial"}
             fontWeight="700"
@@ -118,13 +108,8 @@ export default function ShapeThumbnail({ shape }) {
       </g>
 
       {shape.visible === false && (
-        <rect
-          x={viewX}
-          y={viewY}
-          width={viewW}
-          height={viewH}
-          fill="rgba(255,255,255,0.68)"
-        />
+        <rect x={viewX} y={viewY} width={viewW} height={viewH}
+          fill="rgba(255,255,255,0.68)" />
       )}
     </svg>
   );

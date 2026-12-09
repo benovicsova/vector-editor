@@ -17,7 +17,7 @@ export default function InspectorPanel({
   selectedId,
   setSelectedId
 }) {
-  const selectedShape = shapes.find((s) => s.id === selectedId);
+  const selectedShape = shapes.find((shape) => shape.id === selectedId);
 
   function updateSelected(patch) {
     setShapes((prev) =>
@@ -28,7 +28,10 @@ export default function InspectorPanel({
   }
 
   function removeSelected() {
-    setShapes((prev) => prev.filter((shape) => shape.id !== selectedId));
+    setShapes((prev) =>
+      prev.filter((shape) => shape.id !== selectedId)
+    );
+
     setSelectedId(null);
   }
 
@@ -36,20 +39,24 @@ export default function InspectorPanel({
     if (!selectedShape) return;
 
     const copy = duplicateShape(selectedShape);
+
     setShapes((prev) => [...prev, copy]);
     setSelectedId(copy.id);
   }
 
   function moveLayer(direction) {
     const index = shapes.findIndex((shape) => shape.id === selectedId);
+
     if (index === -1) return;
 
-    const next = [...shapes];
-    const swapIndex = direction === "up" ? index + 1 : index - 1;
+    const swapIndex = index + direction;
 
-    if (swapIndex < 0 || swapIndex >= next.length) return;
+    if (swapIndex < 0 || swapIndex >= shapes.length) return;
+
+    const next = [...shapes];
 
     [next[index], next[swapIndex]] = [next[swapIndex], next[index]];
+
     setShapes(next);
   }
 
@@ -61,12 +68,16 @@ export default function InspectorPanel({
     );
   }
 
+  const hasFill = selectedShape.fill !== "none";
+
   return (
     <aside className="scratch-inspector">
       <input
         className="object-name"
         value={selectedShape.name}
-        onChange={(e) => updateSelected({ name: e.target.value })}
+        onChange={(event) =>
+          updateSelected({ name: event.target.value })
+        }
       />
 
       <div className="inspector-actions">
@@ -78,30 +89,35 @@ export default function InspectorPanel({
           <Trash2 />
         </button>
 
-        <button title="Dopredu" onClick={() => moveLayer("up")}>
+        <button title="Dopredu" onClick={() => moveLayer(1)}>
           <BringToFront />
         </button>
 
-        <button title="Dozadu" onClick={() => moveLayer("down")}>
+        <button title="Dozadu" onClick={() => moveLayer(-1)}>
           <SendToBack />
         </button>
 
         <button
           title="Viditeľnosť"
-          onClick={() => updateSelected({ visible: !selectedShape.visible })}
+          onClick={() =>
+            updateSelected({ visible: !selectedShape.visible })
+          }
         >
           {selectedShape.visible ? <Eye /> : <EyeOff />}
         </button>
       </div>
 
       <div className="inspector-colors">
-        {selectedShape.fill !== "none" ? (
+        {hasFill ? (
           <label className="scratch-color">
             <PaintBucket size={16} />
+
             <input
               type="color"
               value={selectedShape.fill}
-              onChange={(e) => updateSelected({ fill: e.target.value })}
+              onChange={(event) =>
+                updateSelected({ fill: event.target.value })
+              }
               title="Výplň objektu"
             />
           </label>
@@ -115,7 +131,7 @@ export default function InspectorPanel({
         )}
 
         <button
-          className={selectedShape.fill === "none" ? "active" : ""}
+          className={!hasFill ? "active" : ""}
           title="Bez výplne"
           onClick={() => updateSelected({ fill: "none" })}
         >
@@ -124,10 +140,13 @@ export default function InspectorPanel({
 
         <label className="scratch-color">
           <span className="stroke-preview" />
+
           <input
             type="color"
             value={selectedShape.stroke}
-            onChange={(e) => updateSelected({ stroke: e.target.value })}
+            onChange={(event) =>
+              updateSelected({ stroke: event.target.value })
+            }
             title="Obrys objektu"
           />
         </label>
@@ -138,7 +157,11 @@ export default function InspectorPanel({
           min="1"
           max="30"
           value={selectedShape.strokeWidth}
-          onChange={(e) => updateSelected({ strokeWidth: Number(e.target.value) })}
+          onChange={(event) =>
+            updateSelected({
+              strokeWidth: Number(event.target.value)
+            })
+          }
           title="Hrúbka obrysu"
         />
       </div>

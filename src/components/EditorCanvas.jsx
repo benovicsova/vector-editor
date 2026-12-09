@@ -28,12 +28,12 @@ import EditorCanvasSelectionControls from "./EditorCanvasSelectionControls";
 import EditorCanvasTextEditor from "./EditorCanvasTextEditor";
 
 function normalizeBounds(start, current) {
-  const x = Math.min(start.x, current.x);
-  const y = Math.min(start.y, current.y);
-  const w = Math.abs(current.x - start.x);
-  const h = Math.abs(current.y - start.y);
-
-  return { x, y, w, h };
+  return {
+    x: Math.min(start.x, current.x),
+    y: Math.min(start.y, current.y),
+    w: Math.abs(current.x - start.x),
+    h: Math.abs(current.y - start.y)
+  };
 }
 
 export default function EditorCanvas({
@@ -65,6 +65,7 @@ export default function EditorCanvas({
   onPickColorFromShape
 }) {
   const svgRef = useRef(null);
+  const linePointDragRef = useRef(null);
 
   const [camera, setCamera] = useState({
     x: CANVAS_WIDTH / 2,
@@ -105,15 +106,17 @@ export default function EditorCanvas({
   );
 
   const viewBox = useMemo(() => {
-    const visibleWidth = CANVAS_WIDTH / zoom;
-    const visibleHeight = CANVAS_HEIGHT / zoom;
+    const width = CANVAS_WIDTH / zoom;
+    const height = CANVAS_HEIGHT / zoom;
+    const x = camera.x - width / 2;
+    const y = camera.y - height / 2;
 
     return {
-      x: camera.x - visibleWidth / 2,
-      y: camera.y - visibleHeight / 2,
-      width: visibleWidth,
-      height: visibleHeight,
-      value: `${camera.x - visibleWidth / 2} ${camera.y - visibleHeight / 2} ${visibleWidth} ${visibleHeight}`
+      x,
+      y,
+      width,
+      height,
+      value: `${x} ${y} ${width} ${height}`
     };
   }, [zoom, camera]);
 
@@ -121,17 +124,29 @@ export default function EditorCanvas({
 
   function groupMemberIds(shape) {
     if (!shape?.groupId) return shape ? [shape.id] : [];
-    return shapes.filter((item) => item.groupId === shape.groupId).map((item) => item.id);
+
+    return shapes
+      .filter((item) => item.groupId === shape.groupId)
+      .map((item) => item.id);
   }
 
   function expandGroupIds(ids) {
-    const expanded = new Set(ids.filter((id) => shapes.some((shape) => shape.id === id)));
-    const groupIds = new Set(shapes
-      .filter((shape) => expanded.has(shape.id) && shape.groupId)
-      .map((shape) => shape.groupId));
+    const expanded = new Set(
+      ids.filter((id) => shapes.some((shape) => shape.id === id))
+    );
+
+    const groupIds = new Set(
+      shapes
+        .filter((shape) => expanded.has(shape.id) && shape.groupId)
+        .map((shape) => shape.groupId)
+    );
+
     for (const shape of shapes) {
-      if (shape.groupId && groupIds.has(shape.groupId)) expanded.add(shape.id);
+      if (shape.groupId && groupIds.has(shape.groupId)) {
+        expanded.add(shape.id);
+      }
     }
+
     return [...expanded];
   }
 
@@ -175,7 +190,7 @@ export default function EditorCanvas({
   }
 
   function anyLocked(shapeIds = []) {
-    return shapeIds.some((shapeId) => isLocked(shapeId));
+    return shapeIds.some(isLocked);
   }
 
   function screenPointToSvgPoint(event, svgElement) {
@@ -185,21 +200,18 @@ export default function EditorCanvas({
       svgElement?.closest?.("svg") ||
       svgElement;
 
+    const fallback = {
+      x: event.clientX,
+      y: event.clientY
+    };
+
     if (!svg || typeof svg.createSVGPoint !== "function") {
-      return {
-        x: event.clientX,
-        y: event.clientY
-      };
+      return fallback;
     }
 
     const screenMatrix = svg.getScreenCTM();
 
-    if (!screenMatrix) {
-      return {
-        x: event.clientX,
-        y: event.clientY
-      };
-    }
+    if (!screenMatrix) return fallback;
 
     const point = svg.createSVGPoint();
 
@@ -218,10 +230,6 @@ export default function EditorCanvas({
     return screenPointToSvgPoint(event, event.currentTarget);
   }
 
-  function getPointerFromSvg(event) {
-    return screenPointToSvgPoint(event, event.currentTarget);
-  }
-
   function distanceToSegment(point, start, end) {
     const dx = end.x - start.x;
     const dy = end.y - start.y;
@@ -229,9 +237,11 @@ export default function EditorCanvas({
 
     if (lengthSquared === 0) return distance(point, start);
 
-    const t = Math.max(
+    const t = clamp(
+      ((point.x - start.x) * dx + (point.y - start.y) * dy) /
+        lengthSquared,
       0,
-      Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared)
+      1
     );
 
     return distance(point, {
@@ -251,7 +261,10 @@ export default function EditorCanvas({
 
       const intersects =
         pi.y > point.y !== pj.y > point.y &&
-        point.x < ((pj.x - pi.x) * (point.y - pi.y)) / (pj.y - pi.y || 1) + pi.x;
+        point.x <
+          ((pj.x - pi.x) * (point.y - pi.y)) /
+            (pj.y - pi.y || 1) +
+            pi.x;
 
       if (intersects) inside = !inside;
     }
@@ -261,7 +274,10 @@ export default function EditorCanvas({
 
   function isPointNearPolyline(point, points = [], tolerance = 8) {
     if (points.length === 0) return false;
-    if (points.length === 1) return distance(point, points[0]) <= tolerance;
+
+    if (points.length === 1) {
+      return distance(point, points[0]) <= tolerance;
+    }
 
     for (let i = 0; i < points.length - 1; i++) {
       if (distanceToSegment(point, points[i], points[i + 1]) <= tolerance) {
@@ -280,12 +296,36 @@ export default function EditorCanvas({
     return unrotatePoint(point, getShapeCenter(shape), rotation);
   }
 
+  function getShapeTolerance(shape) {
+    return Math.max(
+      (Number(shape.strokeWidth) || 1) / 2 + 6 / zoom,
+      6 / zoom
+    );
+  }
+
+  function getClosedPoints(shape) {
+    return [...(shape.points || []), shape.points?.[0]].filter(Boolean);
+  }
+
+  function getEllipseParameters(shape, point) {
+    const cx = shape.x + shape.w / 2;
+    const cy = shape.y + shape.h / 2;
+    const rx = Math.max(Math.abs(shape.w / 2), 0.1);
+    const ry = Math.max(Math.abs(shape.h / 2), 0.1);
+
+    const normalized =
+      ((point.x - cx) * (point.x - cx)) / (rx * rx) +
+      ((point.y - cy) * (point.y - cy)) / (ry * ry);
+
+    return { rx, ry, normalized };
+  }
+
   function shapeContainsPoint(shape, point) {
     const localPoint = getPointInShapeCoordinates(shape, point);
     const box = getBoundingBox(shape);
-    const tolerance = Math.max((Number(shape.strokeWidth) || 1) / 2 + 6 / zoom, 6 / zoom);
+    const tolerance = getShapeTolerance(shape);
 
-    if (shape.type === "rect") {
+    if (shape.type === "rect" || shape.type === "text") {
       return (
         localPoint.x >= box.x - tolerance &&
         localPoint.x <= box.x + box.w + tolerance &&
@@ -295,22 +335,13 @@ export default function EditorCanvas({
     }
 
     if (shape.type === "ellipse") {
-      const cx = shape.x + shape.w / 2;
-      const cy = shape.y + shape.h / 2;
-      const rx = Math.max(Math.abs(shape.w / 2), 0.1);
-      const ry = Math.max(Math.abs(shape.h / 2), 0.1);
-
-      const normalized =
-        ((localPoint.x - cx) * (localPoint.x - cx)) / (rx * rx) +
-        ((localPoint.y - cy) * (localPoint.y - cy)) / (ry * ry);
-
-      return normalized <= 1.12;
+      return getEllipseParameters(shape, localPoint).normalized <= 1.12;
     }
 
     if (shape.type === "triangle" || shape.type === "quad") {
       return (
         pointInPolygon(localPoint, shape.points || []) ||
-        isPointNearPolyline(localPoint, [...(shape.points || []), shape.points?.[0]].filter(Boolean), tolerance)
+        isPointNearPolyline(localPoint, getClosedPoints(shape), tolerance)
       );
     }
 
@@ -324,15 +355,6 @@ export default function EditorCanvas({
       }
 
       return isPointNearPolyline(localPoint, shape.points || [], tolerance);
-    }
-
-    if (shape.type === "text") {
-      return (
-        localPoint.x >= box.x - tolerance &&
-        localPoint.x <= box.x + box.w + tolerance &&
-        localPoint.y >= box.y - tolerance &&
-        localPoint.y <= box.y + box.h + tolerance
-      );
     }
 
     return false;
@@ -353,9 +375,18 @@ export default function EditorCanvas({
     updateShapesLive((prev) =>
       prev.filter((shape) => {
         if (isLocked(shape.id)) return true;
+
         return !eraserTouchesShape(point, shape, ERASER_RADIUS / zoom);
       })
     );
+  }
+
+  function startErase(point) {
+    prepareLiveHistoryStep();
+    clearSelection();
+    setEraserPosition(point);
+    setDragInfo({ mode: "erase" });
+    eraseAt(point);
   }
 
   function startPan(event) {
@@ -378,8 +409,7 @@ export default function EditorCanvas({
   }
 
   function updatePan(event) {
-    const svg = event.currentTarget;
-    const rect = svg.getBoundingClientRect();
+    const rect = event.currentTarget.getBoundingClientRect();
 
     const dx = event.clientX - dragInfo.startClient.x;
     const dy = event.clientY - dragInfo.startClient.y;
@@ -431,19 +461,23 @@ export default function EditorCanvas({
 
     const text = textEditor.text.trim();
 
+    const textProperties = {
+      text,
+      fontFamily: textEditor.fontFamily || "Arial",
+      fontSize: Math.max(8, Number(textEditor.fontSize) || 32)
+    };
+
     if (textEditor.mode === "create") {
       if (text) {
         const newShape = {
           id: uid(),
           type: "text",
-          text,
+          ...textProperties,
           x: textEditor.x,
           y: textEditor.y,
           fill: fill === "none" ? stroke : fill,
           stroke,
           strokeWidth,
-          fontFamily: textEditor.fontFamily || "Arial",
-          fontSize: Math.max(8, Number(textEditor.fontSize) || 32),
           rotation: 0,
           visible: true
         };
@@ -462,12 +496,7 @@ export default function EditorCanvas({
         setShapes((prev) =>
           prev.map((shape) =>
             shape.id === textEditor.shapeId
-              ? {
-                  ...shape,
-                  text,
-                  fontFamily: textEditor.fontFamily || "Arial",
-                  fontSize: Math.max(8, Number(textEditor.fontSize) || 32)
-                }
+              ? { ...shape, ...textProperties }
               : shape
           )
         );
@@ -498,40 +527,34 @@ export default function EditorCanvas({
 
     clearSelection();
 
-    if (tool === TOOL.RECT) {
-      setDraft({ type: "rect", x: point.x, y: point.y, w: 0, h: 0, rotation: 0, ...style });
-      return;
-    }
-
-    if (tool === TOOL.ELLIPSE) {
-      setDraft({ type: "ellipse", x: point.x, y: point.y, w: 0, h: 0, rotation: 0, ...style });
-      return;
-    }
-
-    if (tool === TOOL.TRIANGLE) {
+    if (tool === TOOL.RECT || tool === TOOL.ELLIPSE) {
       setDraft({
-        type: "triangle-box",
+        type: tool === TOOL.RECT ? "rect" : "ellipse",
+        x: point.x,
+        y: point.y,
+        w: 0,
+        h: 0,
+        rotation: 0,
+        ...style
+      });
+
+      return;
+    }
+
+    if (tool === TOOL.TRIANGLE || tool === TOOL.QUAD) {
+      setDraft({
+        type: tool === TOOL.TRIANGLE ? "triangle-box" : "quad-box",
         x1: point.x,
         y1: point.y,
         x2: point.x,
         y2: point.y,
-        equilateral: Boolean(event?.shiftKey),
+        ...(tool === TOOL.TRIANGLE
+          ? { equilateral: Boolean(event?.shiftKey) }
+          : {}),
         rotation: 0,
         ...style
       });
-      return;
-    }
 
-    if (tool === TOOL.QUAD) {
-      setDraft({
-        type: "quad-box",
-        x1: point.x,
-        y1: point.y,
-        x2: point.x,
-        y2: point.y,
-        rotation: 0,
-        ...style
-      });
       return;
     }
 
@@ -545,6 +568,7 @@ export default function EditorCanvas({
         rotation: 0,
         visible: true
       });
+
       return;
     }
 
@@ -574,6 +598,7 @@ export default function EditorCanvas({
 
   function focusShape(shape, append = false) {
     const members = groupMemberIds(shape);
+
     if (anyLocked(members)) return;
 
     setTool(TOOL.SELECT);
@@ -584,9 +609,13 @@ export default function EditorCanvas({
     if (append) {
       const baseIds = normalizedSelectedIds;
       const isSelected = members.every((id) => baseIds.includes(id));
-      setSelection(isSelected
-        ? baseIds.filter((id) => !members.includes(id))
-        : [...baseIds, ...members]);
+
+      setSelection(
+        isSelected
+          ? baseIds.filter((id) => !members.includes(id))
+          : [...baseIds, ...members]
+      );
+
       return;
     }
 
@@ -608,14 +637,16 @@ export default function EditorCanvas({
       return;
     }
 
-    if (
-      dragInfo?.mode === "move-shape" ||
-      dragInfo?.mode === "move-point" ||
-      dragInfo?.mode === "rotate-shape" ||
-      dragInfo?.mode === "scale-shape" ||
-      dragInfo?.mode === "move-selection" ||
-      dragInfo?.mode === "scale-selection"
-    ) {
+    const editModes = [
+      "move-shape",
+      "move-point",
+      "rotate-shape",
+      "scale-shape",
+      "move-selection",
+      "scale-selection"
+    ];
+
+    if (editModes.includes(dragInfo?.mode)) {
       const idsThatShouldStayLocked = new Set(
         [selectedId, ...(selectedIds || [])].filter(Boolean)
       );
@@ -647,7 +678,11 @@ export default function EditorCanvas({
       y: viewBox.y + mouseRatioY * viewBox.height
     };
 
-    const nextZoom = clamp(zoom * (event.deltaY < 0 ? 1.12 : 0.88), 0.2, 5);
+    const nextZoom = clamp(
+      zoom * (event.deltaY < 0 ? 1.12 : 0.88),
+      0.2,
+      5
+    );
 
     const nextWidth = CANVAS_WIDTH / nextZoom;
     const nextHeight = CANVAS_HEIGHT / nextZoom;
@@ -658,6 +693,10 @@ export default function EditorCanvas({
       x: mouseBeforeZoom.x - mouseRatioX * nextWidth + nextWidth / 2,
       y: mouseBeforeZoom.y - mouseRatioY * nextHeight + nextHeight / 2
     });
+  }
+
+  function hasSelectionModifier(event) {
+    return event.ctrlKey || event.metaKey || event.shiftKey;
   }
 
   function handlePointerDown(event) {
@@ -675,6 +714,7 @@ export default function EditorCanvas({
 
     if (eyedropperTarget) {
       event.preventDefault();
+
       const pickedShape = getShapeAtPoint(point);
 
       if (pickedShape) {
@@ -689,16 +729,12 @@ export default function EditorCanvas({
     }
 
     if (tool === TOOL.ERASE) {
-      prepareLiveHistoryStep();
-      clearSelection();
-      setEraserPosition(point);
-      setDragInfo({ mode: "erase" });
-      eraseAt(point);
+      startErase(point);
       return;
     }
 
     if (tool === TOOL.SELECT) {
-      if (!event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      if (!hasSelectionModifier(event)) {
         clearSelection();
       }
 
@@ -706,16 +742,18 @@ export default function EditorCanvas({
         mode: "select-rect",
         start: point,
         current: point,
-        append: event.ctrlKey || event.metaKey || event.shiftKey,
+        append: hasSelectionModifier(event),
         originalIds: normalizedSelectedIds
       });
+
       return;
     }
 
     if (tool === TOOL.FILL) {
-      if (!event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      if (!hasSelectionModifier(event)) {
         clearSelection();
       }
+
       return;
     }
 
@@ -746,9 +784,13 @@ export default function EditorCanvas({
   function getEyedropperColorFromShape(shape, point) {
     if (!shape) return null;
 
-    const localPoint = point ? getPointInShapeCoordinates(shape, point) : null;
+    const localPoint = point
+      ? getPointInShapeCoordinates(shape, point)
+      : null;
+
     const box = getBoundingBox(shape);
-    const tolerance = Math.max((Number(shape.strokeWidth) || 1) / 2 + 6 / zoom, 6 / zoom);
+    const tolerance = getShapeTolerance(shape);
+
     const hasFill = Boolean(shape.fill && shape.fill !== "none");
     const hasStroke = Boolean(shape.stroke && shape.stroke !== "none");
 
@@ -772,17 +814,13 @@ export default function EditorCanvas({
 
       if (hasFill) return shape.fill;
       if (hasStroke) return shape.stroke;
+
       return null;
     }
 
     if (shape.type === "ellipse") {
-      const cx = shape.x + shape.w / 2;
-      const cy = shape.y + shape.h / 2;
-      const rx = Math.max(Math.abs(shape.w / 2), 0.1);
-      const ry = Math.max(Math.abs(shape.h / 2), 0.1);
-      const normalized =
-        ((localPoint.x - cx) * (localPoint.x - cx)) / (rx * rx) +
-        ((localPoint.y - cy) * (localPoint.y - cy)) / (ry * ry);
+      const { rx, ry, normalized } = getEllipseParameters(shape, localPoint);
+
       const strokeBand = Math.max(tolerance / Math.max(rx, ry), 0.02);
 
       if (Math.abs(normalized - 1) <= strokeBand * 2 && hasStroke) {
@@ -791,40 +829,39 @@ export default function EditorCanvas({
 
       if (normalized <= 1 && hasFill) return shape.fill;
       if (hasStroke) return shape.stroke;
+
       return null;
     }
 
-    if (shape.type === "triangle" || shape.type === "quad") {
-      const closedPoints = [...(shape.points || []), shape.points?.[0]].filter(Boolean);
-
-      if (isPointNearPolyline(localPoint, closedPoints, tolerance) && hasStroke) {
+    if (
+      shape.type === "triangle" ||
+      shape.type === "quad" ||
+      (shape.type === "pen" && isClosedPen(shape))
+    ) {
+      if (
+        isPointNearPolyline(localPoint, getClosedPoints(shape), tolerance) &&
+        hasStroke
+      ) {
         return shape.stroke;
       }
 
-      if (pointInPolygon(localPoint, shape.points || []) && hasFill) return shape.fill;
+      if (pointInPolygon(localPoint, shape.points || []) && hasFill) {
+        return shape.fill;
+      }
+
       if (hasStroke) return shape.stroke;
+
       return null;
     }
 
     if (shape.type === "pen") {
-      if (isClosedPen(shape)) {
-        const closedPoints = [...(shape.points || []), shape.points?.[0]].filter(Boolean);
-
-        if (isPointNearPolyline(localPoint, closedPoints, tolerance) && hasStroke) {
-          return shape.stroke;
-        }
-
-        if (pointInPolygon(localPoint, shape.points || []) && hasFill) return shape.fill;
-        if (hasStroke) return shape.stroke;
-        return null;
-      }
-
       return hasStroke ? shape.stroke : null;
     }
 
     if (shape.type === "text") {
       if (hasFill) return shape.fill;
       if (hasStroke) return shape.stroke;
+
       return null;
     }
 
@@ -846,7 +883,76 @@ export default function EditorCanvas({
     });
   }
 
+  function getLineDragDelta(session, clientX, clientY) {
+    const screenDx = clientX - session.startClientX;
+    const screenDy = clientY - session.startClientY;
+    const matrix = svgRef.current?.getScreenCTM();
+
+    if (!matrix) return null;
+
+    let inverse;
+
+    try {
+      inverse = matrix.inverse();
+    } catch {
+      return null;
+    }
+
+    const dx = inverse.a * screenDx + inverse.c * screenDy;
+    const dy = inverse.b * screenDx + inverse.d * screenDy;
+
+    const radians = -(session.rotation * Math.PI) / 180;
+    const cos = Math.cos(radians);
+    const sin = Math.sin(radians);
+
+    const localDx = dx * cos - dy * sin;
+    const localDy = dx * sin + dy * cos;
+
+    if (!Number.isFinite(localDx) || !Number.isFinite(localDy)) {
+      return null;
+    }
+
+    return { x: localDx, y: localDy };
+  }
+
+  function updateLineEndpointFromPointer(event) {
+    const session = linePointDragRef.current;
+
+    if (!session || session.pointerId !== event.pointerId) return false;
+
+    session.lastClientX = event.clientX;
+    session.lastClientY = event.clientY;
+
+    if (!session.lockConfirmed) return true;
+
+    const delta = getLineDragDelta(session, event.clientX, event.clientY);
+
+    if (!delta) return true;
+
+    updateShapesLive((previousShapes) =>
+      previousShapes.map((item) => {
+        if (item.id !== session.shapeId) return item;
+
+        return {
+          ...item,
+          points: session.originalShape.points.map((endpoint, index) =>
+            index === session.pointIndex
+              ? {
+                  x: endpoint.x + delta.x,
+                  y: endpoint.y + delta.y
+                }
+              : { ...endpoint }
+          )
+        };
+      })
+    );
+
+    return true;
+  }
+
   function handlePointerMove(event) {
+    if (updateLineEndpointFromPointer(event)) return;
+
     if (dragInfo?.mode === "pan") {
       updatePan(event);
       return;
@@ -875,27 +981,48 @@ export default function EditorCanvas({
 
     if (draft?.type === "rect" || draft?.type === "ellipse") {
       setDraft((prev) => {
-        const box = getConstrainedBox({ x: prev.x, y: prev.y }, point, event.shiftKey);
+        const box = getConstrainedBox(
+          { x: prev.x, y: prev.y },
+          point,
+          event.shiftKey
+        );
+
         return { ...prev, w: box.w, h: box.h };
       });
+
       return;
     }
 
     if (draft?.type === "triangle-box") {
-      setDraft((prev) => ({ ...prev, x2: point.x, y2: point.y, equilateral: event.shiftKey }));
+      setDraft((prev) => ({
+        ...prev,
+        x2: point.x,
+        y2: point.y,
+        equilateral: event.shiftKey
+      }));
+
       return;
     }
 
     if (draft?.type === "quad-box") {
-      setDraft((prev) => ({ ...prev, x2: point.x, y2: point.y }));
+      setDraft((prev) => ({
+        ...prev,
+        x2: point.x,
+        y2: point.y
+      }));
+
       return;
     }
 
     if (draft?.type === "line") {
       setDraft((prev) => ({
         ...prev,
-        points: [prev.points[0], constrainLinePoint(prev.points[0], point, event.shiftKey)]
+        points: [
+          prev.points[0],
+          constrainLinePoint(prev.points[0], point, event.shiftKey)
+        ]
       }));
+
       return;
     }
 
@@ -907,16 +1034,28 @@ export default function EditorCanvas({
           if (event.shiftKey || dragInfo.straight) {
             return {
               ...shape,
-              points: [dragInfo.startPoint, constrainLinePoint(dragInfo.startPoint, point, event.shiftKey || dragInfo.straight)]
+              points: [
+                dragInfo.startPoint,
+                constrainLinePoint(
+                  dragInfo.startPoint,
+                  point,
+                  event.shiftKey || dragInfo.straight
+                )
+              ]
             };
           }
 
           const last = shape.points[shape.points.length - 1];
+
           if (last && distance(last, point) < 7) return shape;
 
-          return { ...shape, points: [...shape.points, point] };
+          return {
+            ...shape,
+            points: [...shape.points, point]
+          };
         })
       );
+
       return;
     }
 
@@ -926,25 +1065,37 @@ export default function EditorCanvas({
 
       updateShapesLive((prev) =>
         prev.map((shape) => {
-          const original = dragInfo.originalShapes.find((item) => item.id === shape.id);
-          if (!original) return shape;
-          return moveShapeByDelta(original, dx, dy);
+          const original = dragInfo.originalShapes.find(
+            (item) => item.id === shape.id
+          );
+
+          return original ? moveShapeByDelta(original, dx, dy) : shape;
         })
       );
+
       return;
     }
 
     if (dragInfo?.mode === "scale-selection") {
-      const currentDistance = Math.max(distance(dragInfo.center, point), 1);
+      const currentDistance = Math.max(
+        distance(dragInfo.center, point),
+        1
+      );
+
       const scale = currentDistance / dragInfo.startDistance;
 
       updateShapesLive((prev) =>
         prev.map((shape) => {
-          const original = dragInfo.originalShapes.find((item) => item.id === shape.id);
-          if (!original) return shape;
-          return scaleShapeFromCenter(original, dragInfo.center, scale);
+          const original = dragInfo.originalShapes.find(
+            (item) => item.id === shape.id
+          );
+
+          return original
+            ? scaleShapeFromCenter(original, dragInfo.center, scale)
+            : shape;
         })
       );
+
       return;
     }
 
@@ -955,23 +1106,41 @@ export default function EditorCanvas({
 
       updateShapesLive((prev) =>
         prev.map((shape) =>
-          shape.id === dragInfo.shapeId ? { ...shape, rotation: nextRotation } : shape
+          shape.id === dragInfo.shapeId
+            ? { ...shape, rotation: nextRotation }
+            : shape
         )
       );
+
       return;
     }
 
     if (dragInfo?.mode === "scale-shape") {
-      const localPoint = unrotatePoint(point, dragInfo.center, dragInfo.rotation);
-      const currentDistance = Math.max(distance(dragInfo.center, localPoint), 1);
+      const localPoint = unrotatePoint(
+        point,
+        dragInfo.center,
+        dragInfo.rotation
+      );
+
+      const currentDistance = Math.max(
+        distance(dragInfo.center, localPoint),
+        1
+      );
+
       const scale = currentDistance / dragInfo.startDistance;
 
       updateShapesLive((prev) =>
-        prev.map((shape) => {
-          if (shape.id !== dragInfo.shapeId) return shape;
-          return scaleShapeFromCenter(dragInfo.originalShape, dragInfo.center, scale);
-        })
+        prev.map((shape) =>
+          shape.id === dragInfo.shapeId
+            ? scaleShapeFromCenter(
+                dragInfo.originalShape,
+                dragInfo.center,
+                scale
+              )
+            : shape
+        )
       );
+
       return;
     }
 
@@ -980,11 +1149,13 @@ export default function EditorCanvas({
       const dy = point.y - dragInfo.start.y;
 
       updateShapesLive((prev) =>
-        prev.map((shape) => {
-          if (shape.id !== dragInfo.shapeId) return shape;
-          return moveShapeByDelta(dragInfo.originalShape, dx, dy);
-        })
+        prev.map((shape) =>
+          shape.id === dragInfo.shapeId
+            ? moveShapeByDelta(dragInfo.originalShape, dx, dy)
+            : shape
+        )
       );
+
       return;
     }
 
@@ -993,29 +1164,48 @@ export default function EditorCanvas({
         prev.map((shape) => {
           if (shape.id !== dragInfo.shapeId) return shape;
 
-          const localPoint = unrotatePoint(point, dragInfo.center, dragInfo.rotation);
+          if (shape.type === "line" && dragInfo.originalShape) {
+            return shape;
+          }
+
+          const localPoint = unrotatePoint(
+            point,
+            dragInfo.center,
+            dragInfo.rotation
+          );
 
           if (shape.type === "rect" || shape.type === "ellipse") {
-            const next = { ...shape };
             const anchor = dragInfo.anchor;
-            const box = getConstrainedBox(anchor, localPoint, event.shiftKey);
 
-            next.x = anchor.x;
-            next.y = anchor.y;
-            next.w = box.w;
-            next.h = box.h;
+            const box = getConstrainedBox(
+              anchor,
+              localPoint,
+              event.shiftKey
+            );
 
-            return next;
+            return {
+              ...shape,
+              x: anchor.x,
+              y: anchor.y,
+              w: box.w,
+              h: box.h
+            };
           }
 
           if (shape.type === "text") {
-            return { ...shape, x: localPoint.x, y: localPoint.y };
+            return {
+              ...shape,
+              x: localPoint.x,
+              y: localPoint.y
+            };
           }
 
           return {
             ...shape,
             points: shape.points.map((pt, index) =>
-              index === dragInfo.pointIndex ? { x: localPoint.x, y: localPoint.y } : pt
+              index === dragInfo.pointIndex
+                ? { x: localPoint.x, y: localPoint.y }
+                : pt
             )
           };
         })
@@ -1024,49 +1214,74 @@ export default function EditorCanvas({
   }
 
   function handlePointerUp() {
+    if (linePointDragRef.current) {
+      linePointDragRef.current.active = false;
+      linePointDragRef.current = null;
+    }
+
     const hadDraft = Boolean(draft);
     const wasDrawing = dragInfo?.mode === "pen-draw";
     const wasErasing = dragInfo?.mode === "erase";
 
     if (dragInfo?.mode === "select-rect") {
-      const selectionBounds = normalizeBounds(dragInfo.start, dragInfo.current);
-      const isClick = selectionBounds.w < 4 / zoom && selectionBounds.h < 4 / zoom;
+      const selectionBounds = normalizeBounds(
+        dragInfo.start,
+        dragInfo.current
+      );
+
+      const isClick =
+        selectionBounds.w < 4 / zoom &&
+        selectionBounds.h < 4 / zoom;
 
       if (!isClick) {
         const idsInside = shapes
-          .filter((shape) => shape.visible !== false)
-          .filter((shape) => !isLocked(shape.id))
-          .filter((shape) => shapeIntersectsBounds(shape, selectionBounds))
+          .filter(
+            (shape) =>
+              shape.visible !== false &&
+              !isLocked(shape.id) &&
+              shapeIntersectsBounds(shape, selectionBounds)
+          )
           .map((shape) => shape.id);
 
         const nextIds = dragInfo.append
-          ? Array.from(new Set([...(dragInfo.originalIds || []), ...idsInside]))
+          ? Array.from(
+              new Set([...(dragInfo.originalIds || []), ...idsInside])
+            )
           : idsInside;
 
         const expanded = expandGroupIds(nextIds);
-        setSelection(expanded.filter((shapeId) => !isLocked(shapeId)));
 
+        setSelection(
+          expanded.filter((shapeId) => !isLocked(shapeId))
+        );
       }
     }
 
-    if (draft?.type === "rect" && isDraftLargeEnough(draft)) {
-      setShapes((prev) => [...prev, { id: uid(), visible: true, ...draft }]);
-    }
+    if (draft && isDraftLargeEnough(draft)) {
+      if (draft.type === "rect" || draft.type === "ellipse") {
+        setShapes((prev) => [
+          ...prev,
+          { id: uid(), visible: true, ...draft }
+        ]);
+      }
 
-    if (draft?.type === "ellipse" && isDraftLargeEnough(draft)) {
-      setShapes((prev) => [...prev, { id: uid(), visible: true, ...draft }]);
-    }
+      if (draft.type === "triangle-box") {
+        setShapes((prev) => [
+          ...prev,
+          createTriangleFromDraft(draft, style)
+        ]);
+      }
 
-    if (draft?.type === "triangle-box" && isDraftLargeEnough(draft)) {
-      setShapes((prev) => [...prev, createTriangleFromDraft(draft, style)]);
-    }
+      if (draft.type === "quad-box") {
+        setShapes((prev) => [
+          ...prev,
+          createQuadFromDraft(draft, style)
+        ]);
+      }
 
-    if (draft?.type === "quad-box" && isDraftLargeEnough(draft)) {
-      setShapes((prev) => [...prev, createQuadFromDraft(draft, style)]);
-    }
-
-    if (draft?.type === "line" && isDraftLargeEnough(draft)) {
-      setShapes((prev) => [...prev, { id: uid(), ...draft }]);
+      if (draft.type === "line") {
+        setShapes((prev) => [...prev, { id: uid(), ...draft }]);
+      }
     }
 
     finishActiveEdit();
@@ -1080,15 +1295,15 @@ export default function EditorCanvas({
   }
 
   function isDrawingTool() {
-    return (
-      tool === TOOL.RECT ||
-      tool === TOOL.ELLIPSE ||
-      tool === TOOL.TRIANGLE ||
-      tool === TOOL.QUAD ||
-      tool === TOOL.LINE ||
-      tool === TOOL.PEN ||
-      tool === TOOL.TEXT
-    );
+    return [
+      TOOL.RECT,
+      TOOL.ELLIPSE,
+      TOOL.TRIANGLE,
+      TOOL.QUAD,
+      TOOL.LINE,
+      TOOL.PEN,
+      TOOL.TEXT
+    ].includes(tool);
   }
 
   function handleShapeDoubleClick(event, shape) {
@@ -1099,7 +1314,7 @@ export default function EditorCanvas({
       commitTextEditor();
     }
 
-    if (event.shiftKey || event.ctrlKey || event.metaKey) {
+    if (hasSelectionModifier(event)) {
       focusShape(shape, true);
       return;
     }
@@ -1110,6 +1325,19 @@ export default function EditorCanvas({
     }
 
     focusShape(shape);
+  }
+
+  function startSelectionMove(point, movingIds) {
+    prepareLiveHistoryStep();
+
+    setDragInfo({
+      mode: "move-selection",
+      shapeIds: movingIds,
+      start: point,
+      originalShapes: shapes
+        .filter((item) => movingIds.includes(item.id))
+        .map((item) => structuredClone(item))
+    });
   }
 
   function handleShapePointerDown(event, shape) {
@@ -1132,19 +1360,20 @@ export default function EditorCanvas({
 
     if (eyedropperTarget) {
       event.preventDefault();
-      const point = getPointerFromSvg(event);
+
+      const point = getSvgPoint(event);
       const pickedShape = getShapeAtPoint(point) || shape;
       const pickedColor = getEyedropperColorFromShape(pickedShape, point);
 
       updateEyedropperPreview(event, pickedShape);
       onPickColorFromShape?.(pickedShape, pickedColor);
       setEyedropperPreview(null);
+
       return;
     }
 
     if (isDrawingTool()) {
-      const point = getPointerFromSvg(event);
-      startDrawingAt(point, event);
+      startDrawingAt(getSvgPoint(event), event);
       return;
     }
 
@@ -1156,22 +1385,21 @@ export default function EditorCanvas({
           prev.map((item) => {
             if (item.id !== shape.id) return item;
 
-            if (item.type === "pen") {
-              if (!isClosedPen(item)) {
-                return { ...item, stroke: fill === "none" ? item.stroke : fill };
-              }
-
-              return { ...item, fill };
+            if (item.type === "pen" && !isClosedPen(item)) {
+              return {
+                ...item,
+                stroke: fill === "none" ? item.stroke : fill
+              };
             }
 
             if (item.type === "line") {
-              if (fill === "none") return item;
-              return { ...item, stroke: fill };
+              return fill === "none"
+                ? item
+                : { ...item, stroke: fill };
             }
 
-            if (item.type === "text") {
-              if (fill === "none") return item;
-              return { ...item, fill };
+            if (item.type === "text" && fill === "none") {
+              return item;
             }
 
             return { ...item, fill };
@@ -1180,62 +1408,47 @@ export default function EditorCanvas({
 
         unlockShape?.(shape.id);
       });
+
       return;
     }
 
     if (tool === TOOL.ERASE) {
-      const point = getPointerFromSvg(event);
-
-      prepareLiveHistoryStep();
-      clearSelection();
-      setEraserPosition(point);
-      setDragInfo({ mode: "erase" });
-      eraseAt(point);
+      startErase(getSvgPoint(event));
       return;
     }
 
     if (tool !== TOOL.SELECT) return;
 
-    if (event.ctrlKey || event.metaKey || event.shiftKey) {
+    if (hasSelectionModifier(event)) {
       focusShape(shape, true);
       return;
     }
 
-    const point = getPointerFromSvg(event);
+    const point = getSvgPoint(event);
 
-    // Clicking any member of a group selects and drags the entire group.
-    // The same multi-shape drag is reused, preserving coordinates and styles.
     if (shape.groupId) {
       const members = groupMemberIds(shape);
+
       if (anyLocked(members)) return;
+
       const movingIds = normalizedSelectedIds.includes(shape.id)
         ? normalizedSelectedIds
         : members;
+
       setSelection(movingIds);
-      prepareLiveHistoryStep();
-      setDragInfo({
-        mode: "move-selection",
-        shapeIds: movingIds,
-        start: point,
-        originalShapes: shapes
-          .filter((item) => movingIds.includes(item.id))
-          .map((item) => structuredClone(item))
-      });
+      startSelectionMove(point, movingIds);
+
       return;
     }
 
-    if (normalizedSelectedIds.length > 1 && normalizedSelectedIds.includes(shape.id)) {
+    if (
+      normalizedSelectedIds.length > 1 &&
+      normalizedSelectedIds.includes(shape.id)
+    ) {
       if (anyLocked(normalizedSelectedIds)) return;
 
-      prepareLiveHistoryStep();
-      setDragInfo({
-        mode: "move-selection",
-        shapeIds: normalizedSelectedIds,
-        start: point,
-        originalShapes: shapes
-          .filter((item) => normalizedSelectedIds.includes(item.id))
-          .map((item) => structuredClone(item))
-      });
+      startSelectionMove(point, normalizedSelectedIds);
+
       return;
     }
 
@@ -1253,13 +1466,66 @@ export default function EditorCanvas({
   }
 
   function startPointDrag(event, shape, pointIndex) {
+    event.preventDefault();
     event.stopPropagation();
 
-    if (tool !== TOOL.SELECT) return;
-    if (isLocked(shape.id)) return;
+    if (tool !== TOOL.SELECT || isLocked(shape.id)) return;
+
+    try {
+      svgRef.current?.setPointerCapture(event.pointerId);
+    } catch {}
 
     const center = getShapeCenter(shape);
     const rotation = getRotation(shape);
+    const startPointer = getSvgPoint(event);
+
+    if (shape.type === "line") {
+      const session = {
+        active: true,
+        lockConfirmed: false,
+        pointerId: event.pointerId,
+        shapeId: shape.id,
+        pointIndex,
+        center,
+        rotation,
+        startPointer,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        originalShape: structuredClone(shape),
+        lastClientX: event.clientX,
+        lastClientY: event.clientY
+      };
+
+      linePointDragRef.current = session;
+
+      withShapeLock(shape.id, () => {
+        if (!session.active || linePointDragRef.current !== session) return;
+
+        session.lockConfirmed = true;
+
+        setSelection([shape.id]);
+        prepareLiveHistoryStep();
+
+        setDragInfo({
+          mode: "move-point",
+          shapeId: shape.id,
+          pointIndex,
+          center,
+          rotation,
+          startPointer,
+          originalShape: session.originalShape
+        });
+
+        updateLineEndpointFromPointer({
+          pointerId: session.pointerId,
+          clientX: session.lastClientX,
+          clientY: session.lastClientY,
+          currentTarget: svgRef.current
+        });
+      });
+
+      return;
+    }
 
     withShapeLock(shape.id, () => {
       setSelection([shape.id]);
@@ -1277,20 +1543,28 @@ export default function EditorCanvas({
           center,
           rotation
         });
+
         return;
       }
 
-      setDragInfo({ mode: "move-point", shapeId: shape.id, pointIndex, center, rotation });
+      setDragInfo({
+        mode: "move-point",
+        shapeId: shape.id,
+        pointIndex,
+        center,
+        rotation,
+        startPointer,
+        originalShape: structuredClone(shape)
+      });
     });
   }
 
   function startRotationDrag(event, shape) {
     event.stopPropagation();
 
-    if (tool !== TOOL.SELECT) return;
-    if (isLocked(shape.id)) return;
+    if (tool !== TOOL.SELECT || isLocked(shape.id)) return;
 
-    const point = getPointerFromSvg(event);
+    const point = getSvgPoint(event);
     const center = getShapeCenter(shape);
 
     withShapeLock(shape.id, () => {
@@ -1310,12 +1584,11 @@ export default function EditorCanvas({
   function startScaleDrag(event, shape) {
     event.stopPropagation();
 
-    if (tool !== TOOL.SELECT) return;
-    if (isLocked(shape.id)) return;
+    if (tool !== TOOL.SELECT || isLocked(shape.id)) return;
 
     const center = getShapeCenter(shape);
     const rotation = getRotation(shape);
-    const point = getPointerFromSvg(event);
+    const point = getSvgPoint(event);
     const localPoint = unrotatePoint(point, center, rotation);
     const startDistance = Math.max(distance(center, localPoint), 1);
 
@@ -1339,7 +1612,7 @@ export default function EditorCanvas({
 
     if (anyLocked(normalizedSelectedIds)) return;
 
-    const point = getPointerFromSvg(event);
+    const point = getSvgPoint(event);
     const startDistance = Math.max(distance(center, point), 1);
 
     prepareLiveHistoryStep();
@@ -1355,9 +1628,10 @@ export default function EditorCanvas({
     });
   }
 
-  const selectionRectBounds = dragInfo?.mode === "select-rect"
-    ? normalizeBounds(dragInfo.start, dragInfo.current)
-    : null;
+  const selectionRectBounds =
+    dragInfo?.mode === "select-rect"
+      ? normalizeBounds(dragInfo.start, dragInfo.current)
+      : null;
 
   return (
     <main className="scratch-canvas-panel">
@@ -1374,15 +1648,33 @@ export default function EditorCanvas({
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
+        onPointerUp={(event) => {
+          handlePointerUp();
+
+          try {
+            if (svgRef.current?.hasPointerCapture(event.pointerId)) {
+              svgRef.current.releasePointerCapture(event.pointerId);
+            }
+          } catch {}
+        }}
         onPointerLeave={() => {
           setEraserPosition(null);
           setEyedropperPreview(null);
-          handlePointerUp();
+
+          if (!dragInfo || dragInfo.mode === "pan") {
+            handlePointerUp();
+          }
         }}
+        onPointerCancel={handlePointerUp}
         onContextMenu={(event) => event.preventDefault()}
       >
-        <rect x="-5000" y="-5000" width="10000" height="10000" fill="white" />
+        <rect
+          x="-5000"
+          y="-5000"
+          width="10000"
+          height="10000"
+          fill="white"
+        />
 
         {shapes.map((shape) => {
           if (shape.visible === false) return null;
@@ -1390,25 +1682,32 @@ export default function EditorCanvas({
           const lock = getLock(shape.id);
           const focus = getFocus(shape.id);
           const presence = lock || focus;
+          const bounds = presence ? getBoundingBox(shape) : null;
 
           return (
             <g
               key={shape.id}
-              onDoubleClick={(event) => handleShapeDoubleClick(event, shape)}
-              onPointerMove={(event) => updateEyedropperPreview(event, shape)}
+              onDoubleClick={(event) =>
+                handleShapeDoubleClick(event, shape)
+              }
+              onPointerMove={(event) =>
+                updateEyedropperPreview(event, shape)
+              }
             >
               <ShapeRenderer
                 shape={shape}
                 zoom={zoom}
                 locked={Boolean(lock)}
-                onPointerDown={(event) => handleShapePointerDown(event, shape)}
+                onPointerDown={(event) =>
+                  handleShapePointerDown(event, shape)
+                }
               />
 
               {presence && (
                 <g pointerEvents="none">
                   <rect
-                    x={getBoundingBox(shape).x}
-                    y={getBoundingBox(shape).y - 28 / zoom}
+                    x={bounds.x}
+                    y={bounds.y - 28 / zoom}
                     width={
                       Math.max(
                         (presence.userName || "Používateľ").length * 9,
@@ -1422,8 +1721,8 @@ export default function EditorCanvas({
                   />
 
                   <text
-                    x={getBoundingBox(shape).x + 8 / zoom}
-                    y={getBoundingBox(shape).y - 12 / zoom}
+                    x={bounds.x + 8 / zoom}
+                    y={bounds.y - 12 / zoom}
                     fill="white"
                     fontSize={13 / zoom}
                     fontWeight="800"
@@ -1432,15 +1731,17 @@ export default function EditorCanvas({
                   </text>
 
                   <rect
-                    x={getBoundingBox(shape).x - 5 / zoom}
-                    y={getBoundingBox(shape).y - 5 / zoom}
-                    width={getBoundingBox(shape).w + 10 / zoom}
-                    height={getBoundingBox(shape).h + 10 / zoom}
+                    x={bounds.x - 5 / zoom}
+                    y={bounds.y - 5 / zoom}
+                    width={bounds.w + 10 / zoom}
+                    height={bounds.h + 10 / zoom}
                     fill="none"
                     stroke={presence.userColor || "#3b82f6"}
                     strokeWidth={lock ? 3 / zoom : 2 / zoom}
                     strokeDasharray={
-                      lock ? `${8 / zoom} ${5 / zoom}` : `${5 / zoom} ${4 / zoom}`
+                      lock
+                        ? `${8 / zoom} ${5 / zoom}`
+                        : `${5 / zoom} ${4 / zoom}`
                     }
                   />
                 </g>
@@ -1449,18 +1750,23 @@ export default function EditorCanvas({
           );
         })}
 
-        {draft?.type === "rect" && <ShapeRenderer shape={draft} preview />}
-        {draft?.type === "ellipse" && <ShapeRenderer shape={draft} preview />}
+        {["rect", "ellipse", "line"].includes(draft?.type) && (
+          <ShapeRenderer shape={draft} preview />
+        )}
 
         {draft?.type === "triangle-box" && (
-          <ShapeRenderer shape={createTriangleFromDraft(draft, style)} preview />
+          <ShapeRenderer
+            shape={createTriangleFromDraft(draft, style)}
+            preview
+          />
         )}
 
         {draft?.type === "quad-box" && (
-          <ShapeRenderer shape={createQuadFromDraft(draft, style)} preview />
+          <ShapeRenderer
+            shape={createQuadFromDraft(draft, style)}
+            preview
+          />
         )}
-
-        {draft?.type === "line" && <ShapeRenderer shape={draft} preview />}
 
         {selectionRectBounds && (
           <rect

@@ -727,8 +727,6 @@ button {
   }
 }
 
-/* MODÁLNE OKNÁ */
-
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -860,8 +858,6 @@ button {
   background: #f8fafc;
 }
 
-/* ROZBAĽOVACIA PALETA FARIEB + KVAPKADLO */
-
 .color-menu-button {
   height: 32px;
   min-width: 42px;
@@ -895,9 +891,6 @@ button {
 .floating-color-menu {
   position: fixed;
   z-index: 99999;
-  width: 320px;
-  max-width: calc(100vw - 20px);
-  padding: 10px;
   border-radius: 16px;
   background: white;
   border: 1px solid #d8ccff;
@@ -909,23 +902,6 @@ button {
   font-weight: 800;
   color: #4c1d95;
   margin-bottom: 8px;
-}
-
-.floating-color-grid {
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 7px;
-}
-
-.floating-color-dot,
-.floating-color-new,
-.floating-color-eyedropper {
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  cursor: pointer;
-  border: 2px solid white;
-  box-shadow: 0 0 0 1px #cbd5e1;
 }
 
 .floating-color-dot:hover,
@@ -968,40 +944,6 @@ button {
   pointer-events: none;
 }
 
-/* FINÁLNA ÚPRAVA OKNA FARIEB A KVAPKADLA */
-
-.canvas.eyedropper-mode {
-  cursor: crosshair;
-}
-
-.floating-color-menu {
-  width: 360px;
-  max-width: calc(100vw - 20px);
-  padding: 12px;
-  transform: none;
-}
-
-.floating-color-content {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.floating-color-grid {
-  display: grid;
-  grid-template-columns: repeat(5, 30px);
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.floating-color-tools {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
 .floating-color-dot,
 .floating-color-new,
 .floating-color-native,
@@ -1013,23 +955,6 @@ button {
   border: 2px solid white;
   box-shadow: 0 0 0 1px #cbd5e1;
   flex-shrink: 0;
-}
-
-.floating-color-native,
-.floating-color-eyedropper {
-  background: #f8fafc;
-  color: #855cd6;
-  display: grid;
-  place-items: center;
-  position: relative;
-  overflow: hidden;
-}
-
-.floating-color-native input[type="color"] {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  cursor: pointer;
 }
 
 .floating-color-submit {
@@ -1057,7 +982,6 @@ button {
   box-shadow: 0 0 0 2px #5b35b1;
 }
 
-/* ÚPRAVA PALETY FARIEB - FINÁLNE SPRÁVANIE */
 .floating-color-menu {
   width: 300px;
   max-width: calc(100vw - 20px);
@@ -1131,12 +1055,11 @@ button {
   cursor: crosshair;
 }
 
-/* Participants in shared editing rooms */
 .participants-list { display: flex; align-items: center; gap: 3px; padding: 0 4px; flex-shrink: 0; }
 .participant-avatar { display: inline-flex; align-items: center; justify-content: center; width: 27px; height: 27px; color: white; border: 2px solid white; border-radius: 50%; font-size: 12px; font-weight: 800; box-shadow: 0 0 0 1px rgba(0,0,0,.08); }
 .participant-avatar + .participant-avatar { margin-left: -8px; }
 .participants-count { font-size: 12px; color: #64748b; font-weight: 700; min-width: 13px; text-align: center; }
-/* Drag-and-drop layer order */
+
 .objects-item { grid-template-columns: 16px 38px minmax(65px, 1fr) auto; }
 .objects-drag-handle { display: flex; align-items: center; justify-content: center; color: #94a3b8; cursor: grab; }
 .objects-item.dragged { opacity: .45; }
@@ -1150,3 +1073,98 @@ button {
 .participants-popover strong { display: block; margin-bottom: 8px; font-size: 13px; }
 .participants-person { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 13px; overflow-wrap: anywhere; }
 .participants-person .participant-avatar { margin: 0; flex-shrink: 0; }
+
+@media (max-width: 1550px) {
+  .scratch-topbar { overflow: visible; }
+  .toolbar-row.toolbar-row-main.toolbar-single-row {
+    display: flex;
+    flex-wrap: wrap;
+    white-space: normal;
+    align-content: start;
+    justify-content: flex-start;
+    row-gap: 5px;
+    column-gap: 5px;
+    width: 100%;
+  }
+  .toolbar-row .toolbar-group-box { flex: 0 0 auto; }
+  .toolbar-row .export-tools { margin-left: 0; }
+  .scratch-app { grid-template-rows: auto minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  .scratch-topbar { padding: 5px; }
+  .toolbar-row.toolbar-row-main.toolbar-single-row { column-gap: 3px; row-gap: 3px; }
+  .toolbar-row .toolbar-group-box { height: 33px; padding: 2px; }
+  .toolbar-row .icon-button { min-width: 25px; width: 25px; height: 27px; }
+  .toolbar-row .icon-button svg { width: 15px; height: 15px; }
+  .toolbar-row .project-name-input { width: 68px; }
+  .toolbar-row .room-label-compact { padding: 0 3px; min-width: 30px; }
+}
+
+@media (max-width: 980px) {
+  .toolbar-row .text-inputs { display: flex; }
+  .toolbar-row .zoom-tools .icon-button:last-child { display: grid; }
+}
+
+.toolbar-row.toolbar-row-main.toolbar-single-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: space-between;
+  column-gap: clamp(4px, .45vw, 12px);
+  row-gap: 5px;
+  width: 100%;
+  white-space: normal;
+}
+.toolbar-row.toolbar-row-main.toolbar-single-row > .toolbar-group-box {
+  flex: 1 1 auto;
+  justify-content: space-evenly;
+  min-width: max-content;
+  height: clamp(36px, 2.8vw, 49px);
+  gap: clamp(3px, .35vw, 10px);
+  padding-inline: clamp(4px, .45vw, 12px);
+}
+.toolbar-row.toolbar-row-main.toolbar-single-row .icon-button,
+.toolbar-row.toolbar-row-main.toolbar-single-row .color-menu-button {
+  width: clamp(28px, 2vw, 42px);
+  min-width: clamp(28px, 2vw, 42px);
+  height: clamp(28px, 2vw, 40px);
+}
+.toolbar-row.toolbar-row-main.toolbar-single-row .icon-button svg {
+  width: clamp(17px, 1.3vw, 23px);
+  height: clamp(17px, 1.3vw, 23px);
+}
+.toolbar-row.toolbar-row-main.toolbar-single-row .export-tools {
+  margin-left: 0;
+}
+@media (max-width: 1050px) {
+  .toolbar-row.toolbar-row-main.toolbar-single-row {
+    justify-content: flex-start;
+  }
+  .toolbar-row.toolbar-row-main.toolbar-single-row > .toolbar-group-box {
+    flex: 1 1 auto;
+  }
+}
+@media (max-width: 560px) {
+  .toolbar-row.toolbar-row-main.toolbar-single-row > .toolbar-group-box {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+}
+
+.svg-text-size {
+  width: 72px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.scratch-app {
+  --editor-toolbar-height: 54px;
+}
+.scratch-app .objects-panel {
+  top: calc(var(--editor-toolbar-height) + 6px);
+  height: max(140px, calc(100% - var(--editor-toolbar-height) - 18px));
+  max-height: calc(100% - var(--editor-toolbar-height) - 18px);
+}
+.scratch-app .objects-side-toggle {
+  top: calc(var(--editor-toolbar-height) + 30px);
+}

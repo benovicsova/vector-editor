@@ -33,56 +33,46 @@ export function createTriangleFromBox(x1, y1, x2, y2, style) {
 
 export function getBoundingBox(shape) {
   if (shape.type === "rect" || shape.type === "ellipse") {
-    const x = Math.min(shape.x, shape.x + shape.w);
-    const y = Math.min(shape.y, shape.y + shape.h);
-    const w = Math.abs(shape.w);
-    const h = Math.abs(shape.h);
-
-    return { x, y, w, h };
+    return {
+      x: Math.min(shape.x, shape.x + shape.w),
+      y: Math.min(shape.y, shape.y + shape.h),
+      w: Math.abs(shape.w),
+      h: Math.abs(shape.h)
+    };
   }
 
   if (shape.type === "line") {
-    const minX = Math.min(shape.x1, shape.x2);
-    const minY = Math.min(shape.y1, shape.y2);
-    const maxX = Math.max(shape.x1, shape.x2);
-    const maxY = Math.max(shape.y1, shape.y2);
-
     return {
-      x: minX,
-      y: minY,
-      w: Math.max(maxX - minX, 1),
-      h: Math.max(maxY - minY, 1)
+      x: Math.min(shape.x1, shape.x2),
+      y: Math.min(shape.y1, shape.y2),
+      w: Math.max(Math.abs(shape.x2 - shape.x1), 1),
+      h: Math.max(Math.abs(shape.y2 - shape.y1), 1)
     };
   }
 
   if (shape.type === "text") {
     const fontSize = shape.fontSize || 32;
     const text = shape.text || "";
-    const width = Math.max(text.length * fontSize * 0.62, fontSize);
-    const height = fontSize * 1.3;
 
     return {
       x: shape.x,
       y: shape.y - fontSize,
-      w: width,
-      h: height
+      w: Math.max(text.length * fontSize * 0.62, fontSize),
+      h: fontSize * 1.3
     };
   }
 
   if (shape.points?.length) {
-    const xs = shape.points.map((p) => p.x);
-    const ys = shape.points.map((p) => p.y);
-
+    const xs = shape.points.map((point) => point.x);
+    const ys = shape.points.map((point) => point.y);
     const minX = Math.min(...xs);
     const minY = Math.min(...ys);
-    const maxX = Math.max(...xs);
-    const maxY = Math.max(...ys);
 
     return {
       x: minX,
       y: minY,
-      w: Math.max(maxX - minX, 1),
-      h: Math.max(maxY - minY, 1)
+      w: Math.max(Math.max(...xs) - minX, 1),
+      h: Math.max(Math.max(...ys) - minY, 1)
     };
   }
 
@@ -91,19 +81,14 @@ export function getBoundingBox(shape) {
 
 export function duplicateShape(shape) {
   const copy = structuredClone(shape);
-
   copy.id = uid();
 
-  if (copy.type === "rect" || copy.type === "ellipse") {
+  if (["rect", "ellipse", "text"].includes(copy.type)) {
     copy.x += 24;
     copy.y += 24;
   }
 
-  if (
-    copy.type === "triangle" ||
-    copy.type === "pen" ||
-    copy.type === "curve"
-  ) {
+  if (["triangle", "pen", "curve"].includes(copy.type)) {
     copy.points = copy.points.map((point) => ({
       x: point.x + 24,
       y: point.y + 24
@@ -115,11 +100,6 @@ export function duplicateShape(shape) {
     copy.y1 += 24;
     copy.x2 += 24;
     copy.y2 += 24;
-  }
-
-  if (copy.type === "text") {
-    copy.x += 24;
-    copy.y += 24;
   }
 
   return copy;

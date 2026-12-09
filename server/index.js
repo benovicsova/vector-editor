@@ -49,42 +49,29 @@ function getUserColor(room) {
   return USER_COLORS.find((color) => !usedColors.has(color)) || USER_COLORS[0];
 }
 
-function getLockedShapes(room) {
-  return Array.from(room.locks.entries()).map(([shapeId, lock]) => ({
+function getShapeAssignments(assignments) {
+  return Array.from(assignments?.entries() || []).map(([shapeId, assignment]) => ({
     shapeId,
-    socketId: lock.socketId,
-    userName: lock.userName,
-    userColor: lock.userColor
+    socketId: assignment.socketId,
+    userName: assignment.userName,
+    userColor: assignment.userColor
   }));
 }
 
-function getFocusedShapes(room) {
-  return Array.from(room.focuses?.entries() || []).map(([shapeId, focus]) => ({
-    shapeId,
-    socketId: focus.socketId,
-    userName: focus.userName,
-    userColor: focus.userColor
-  }));
-}
+function releaseAssignments(socket, roomId, assignments, event) {
+  if (!assignments) return;
 
-function releaseSocketFocuses(socket) {
-  for (const [roomId, room] of rooms.entries()) {
-    if (!room?.focuses) continue;
+  const releasedShapeIds = [];
 
-    const releasedShapeIds = [];
-
-    for (const [shapeId, focus] of room.focuses.entries()) {
-      if (focus.socketId === socket.id) {
-        room.focuses.delete(shapeId);
-        releasedShapeIds.push(shapeId);
-      }
+  for (const [shapeId, assignment] of assignments.entries()) {
+    if (assignment.socketId === socket.id) {
+      assignments.delete(shapeId);
+      releasedShapeIds.push(shapeId);
     }
+  }
 
-    for (const shapeId of releasedShapeIds) {
-      socket.to(roomId).emit("shape-blurred", {
-        shapeId
-      });
-    }
+  for (const shapeId of releasedShapeIds) {
+    socket.to(roomId).emit(event, { shapeId });
   }
 }
 
@@ -96,51 +83,30 @@ function getUsers(room) {
   }));
 }
 
-function releaseSocketLocks(socket) {
+function leavePreviousRooms(socket, nextRoomId) {
   for (const [roomId, room] of rooms.entries()) {
-    if (!room?.locks) continue;
-
-    const releasedShapeIds = [];
-
-    for (const [shapeId, lock] of room.locks.entries()) {
-      if (lock.socketId === socket.id) {
-        room.locks.delete(shapeId);
-        releasedShapeIds.push(shapeId);
-      }
-    }
-
-    for (const shapeId of releasedShapeIds) {
-      socket.to(roomId).emit("shape-unlocked", {
-        shapeId
-      });
-    }
-  }
-}
-
-function leaveAllRooms(socket) {
-  for (const [roomId, room] of rooms.entries()) {
-    if (!room?.users?.has(socket.id)) continue;
+    if (roomId === nextRoomId || !room.users.has(socket.id)) continue;
 
     const user = room.users.get(socket.id);
 
+    releaseAssignments(socket, roomId, room.locks, "shape-unlocked");
+    releaseAssignments(socket, roomId, room.focuses, "shape-blurred");
+
     room.users.delete(socket.id);
+    socket.leave(roomId);
 
     socket.to(roomId).emit("user-left", {
       socketId: socket.id,
-      userName: user?.userName || "Používateľ",
-      userColor: user?.userColor || "#ef4444",
+      userName: user.userName,
+      userColor: user.userColor,
       users: getUsers(room)
     });
 
-    if (room.users.size === 0) {
-      rooms.delete(roomId);
-    }
+    if (room.users.size === 0) rooms.delete(roomId);
   }
 }
 
 io.on("connection", (socket) => {
-  console.log("Používateľ pripojený:", socket.id);
-
   socket.on("create-room", ({ shapes, userName }, callback) => {
     let roomId = generateRoomId();
 
@@ -167,6 +133,7 @@ io.on("connection", (socket) => {
 
     rooms.set(roomId, room);
 
+    leavePreviousRooms(socket, roomId);
     socket.join(roomId);
 
     callback?.({
@@ -178,8 +145,6 @@ io.on("connection", (socket) => {
       users: getUsers(room),
       userColor
     });
-
-    console.log(`Miestnosť vytvorená: ${roomId}`);
   });
 
   socket.on("join-room", ({ roomId, userName }, callback) => {
@@ -205,7 +170,10 @@ io.on("connection", (socket) => {
       return;
     }
 
-    const userColor = getUserColor(room);
+    leavePreviousRooms(socket, normalizedRoomId);
+
+    const existingUser = room.users.get(socket.id);
+    const userColor = existingUser?.userColor || getUserColor(room);
 
     room.users.set(socket.id, {
       userName: normalizedUserName,
@@ -218,73 +186,139 @@ io.on("connection", (socket) => {
       success: true,
       roomId: normalizedRoomId,
       shapes: room.shapes,
-      lockedShapes: getLockedShapes(room),
-      focusedShapes: getFocusedShapes(room),
+      lockedShapes: getShapeAssignments(room.locks),
+      focusedShapes: getShapeAssignments(room.focuses),
       users: getUsers(room),
       userColor
     });
 
-    socket.to(normalizedRoomId).emit("user-joined", {
-      socketId: socket.id,
-      userName: normalizedUserName,
-      userColor,
-      users: getUsers(room)
-    });
-
-    console.log(
-      `Používateľ ${socket.id} (${normalizedUserName}) sa pripojil do miestnosti ${normalizedRoomId}`
-    );
+    if (!existingUser) {
+      socket.to(normalizedRoomId).emit("user-joined", {
+        socketId: socket.id,
+        userName: normalizedUserName,
+        userColor,
+        users: getUsers(room)
+      });
+    }
   });
 
-  socket.on("canvas-update", ({ roomId, patch, shapes }) => {
-    const normalizedRoomId = String(roomId || "").trim();
-    const room = getRoom(normalizedRoomId);
-    if (!room || !room.users.has(socket.id)) return;
+  socket.on("get-room-state", ({ roomId }, callback) => {
+    const id = String(roomId || "").trim();
+    const room = getRoom(id);
 
-    // Keep the older protocol for clients that have not yet updated.
-    if (!patch && Array.isArray(shapes)) {
-      room.shapes = shapes;
-      socket.to(normalizedRoomId).emit("canvas-update", { shapes: room.shapes });
+    if (!room || !room.users.has(socket.id)) {
+      callback?.({ success: false });
       return;
     }
-    if (!patch || !Array.isArray(patch.upserts) || !Array.isArray(patch.removedIds)) return;
 
-    const mayModify = (id) => {
-      const lock = room.locks.get(id);
+    callback?.({
+      success: true,
+      shapes: room.shapes
+    });
+  });
+
+  socket.on("canvas-update", ({ roomId, patch } = {}, callback) => {
+    const id = String(roomId || "").trim();
+    const room = getRoom(id);
+
+    if (!room || !room.users.has(socket.id)) {
+      callback?.({ success: false, message: "NOT_IN_ROOM" });
+      return;
+    }
+
+    if (!patch || !Array.isArray(patch.upserts) || !Array.isArray(patch.removedIds)) {
+      callback?.({ success: false, message: "PATCH_REQUIRED" });
+      return;
+    }
+
+    const mayModify = (shapeId) => {
+      const lock = room.locks.get(shapeId);
       return !lock || lock.socketId === socket.id;
     };
 
-    // Apply only modified objects, never a stale full-canvas snapshot.
-    const deletions = new Set(patch.removedIds.filter((id) => typeof id === "string" && mayModify(id)));
-    let merged = room.shapes.filter((shape) => !deletions.has(shape.id));
-    for (const shape of patch.upserts) {
-      if (!shape || typeof shape.id !== "string" || !mayModify(shape.id)) continue;
-      const index = merged.findIndex((item) => item.id === shape.id);
-      if (index >= 0) merged[index] = shape;
-      else merged.push(shape);
+    const existingIds = new Set(room.shapes.map((shape) => shape.id));
+    const rejectedIds = [];
+    const removedIds = [];
+
+    for (const shapeId of new Set(patch.removedIds)) {
+      if (typeof shapeId !== "string") continue;
+
+      if (!mayModify(shapeId)) {
+        rejectedIds.push(shapeId);
+        continue;
+      }
+
+      if (existingIds.has(shapeId)) {
+        removedIds.push(shapeId);
+      }
     }
 
+    const deletions = new Set(removedIds);
+    let merged = room.shapes.filter((shape) => !deletions.has(shape.id));
+    const upserts = [];
+
+    for (const shape of patch.upserts) {
+      if (!shape || typeof shape.id !== "string") continue;
+
+      if (!mayModify(shape.id)) {
+        rejectedIds.push(shape.id);
+        continue;
+      }
+
+      const index = merged.findIndex((item) => item.id === shape.id);
+
+      if (index < 0) {
+        merged.push(shape);
+        upserts.push(shape);
+      } else if (JSON.stringify(merged[index]) !== JSON.stringify(shape)) {
+        merged[index] = shape;
+        upserts.push(shape);
+      }
+    }
+
+    let order = null;
+
     if (Array.isArray(patch.order)) {
-      const indices = new Map(patch.order.map((id, i) => [id, i]));
-      merged = merged.map((shape, originalIndex) => ({ shape, originalIndex }))
+      const position = new Map(
+        patch.order.map((shapeId, index) => [shapeId, index])
+      );
+
+      const previousOrder = merged.map((shape) => shape.id);
+
+      merged = merged
+        .map((shape, index) => ({ shape, index }))
         .sort((a, b) => {
-          const ai = indices.get(a.shape.id);
-          const bi = indices.get(b.shape.id);
-          if (ai == null || bi == null) return a.originalIndex - b.originalIndex;
+          const ai = position.get(a.shape.id);
+          const bi = position.get(b.shape.id);
+
+          if (ai === undefined || bi === undefined) {
+            return a.index - b.index;
+          }
+
           return ai - bi;
         })
         .map(({ shape }) => shape);
+
+      if (merged.some((shape, index) => shape.id !== previousOrder[index])) {
+        order = merged.map((shape) => shape.id);
+      }
     }
 
-    room.shapes = merged;
-    // All clients converge on the authoritative merged state.
-    io.to(normalizedRoomId).emit("canvas-update", { shapes: merged });
+    if (upserts.length || removedIds.length || order) {
+      room.shapes = merged;
+
+      socket.to(id).emit("canvas-update", {
+        roomId: id,
+        patch: { upserts, removedIds, order }
+      });
+    }
+
+    callback?.({ success: true, rejectedIds });
   });
 
   socket.on("shape-lock", ({ roomId, shapeId, userName }, callback) => {
     const normalizedRoomId = String(roomId || "").trim();
     const normalizedShapeId = String(shapeId || "").trim();
-
     const room = getRoom(normalizedRoomId);
 
     if (!room || !normalizedShapeId || !room.users.has(socket.id)) {
@@ -303,13 +337,21 @@ io.on("connection", (socket) => {
       "Používateľ";
 
     const userColor = currentUser?.userColor || "#ef4444";
-
     const currentLock = room.locks.get(normalizedShapeId);
 
     if (currentLock && currentLock.socketId !== socket.id) {
       callback?.({
         success: false,
         message: `Tento tvar práve upravuje ${currentLock.userName}.`
+      });
+      return;
+    }
+
+    if (currentLock?.socketId === socket.id) {
+      callback?.({
+        success: true,
+        shapeId: normalizedShapeId,
+        socketId: socket.id
       });
       return;
     }
@@ -339,7 +381,6 @@ io.on("connection", (socket) => {
   socket.on("shape-unlock", ({ roomId, shapeId }) => {
     const normalizedRoomId = String(roomId || "").trim();
     const normalizedShapeId = String(shapeId || "").trim();
-
     const room = getRoom(normalizedRoomId);
 
     if (!room || !normalizedShapeId) return;
@@ -360,27 +401,34 @@ io.on("connection", (socket) => {
     const normalizedShapeId = String(shapeId || "").trim();
     const room = getRoom(normalizedRoomId);
 
-    if (!room || !normalizedShapeId) return;
+    if (!room || !normalizedShapeId || !room.users.has(socket.id)) return;
 
     if (!room.focuses) {
       room.focuses = new Map();
     }
 
     const currentUser = room.users?.get(socket.id);
+
     const normalizedUserName =
       String(userName || "").trim() ||
       currentUser?.userName ||
       "Používateľ";
+
     const userColor = currentUser?.userColor || "#3b82f6";
 
     for (const [focusedShapeId, focus] of room.focuses.entries()) {
       if (focus.socketId === socket.id && focusedShapeId !== normalizedShapeId) {
         room.focuses.delete(focusedShapeId);
+
         socket.to(normalizedRoomId).emit("shape-blurred", {
           shapeId: focusedShapeId
         });
       }
     }
+
+    const existingFocus = room.focuses.get(normalizedShapeId);
+
+    if (existingFocus?.socketId === socket.id) return;
 
     room.focuses.set(normalizedShapeId, {
       socketId: socket.id,
@@ -415,11 +463,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("disconnect", () => {
-    releaseSocketLocks(socket);
-    releaseSocketFocuses(socket);
-    leaveAllRooms(socket);
-
-    console.log("Používateľ odpojený:", socket.id);
+    leavePreviousRooms(socket);
   });
 });
 

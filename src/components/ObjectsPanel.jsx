@@ -12,7 +12,7 @@ import {
   GripVertical
 } from "lucide-react";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ShapeThumbnail from "./ShapeThumbnail";
 
 export default function ObjectsPanel({
@@ -34,18 +34,94 @@ export default function ObjectsPanel({
 }) {
   const [draggedId, setDraggedId] = useState(null);
   const [hoveredId, setHoveredId] = useState(null);
+
+  useEffect(() => {
+    const app = document.querySelector(".scratch-app");
+    const toolbar = app?.querySelector(".scratch-topbar");
+
+    if (!app || !toolbar) return;
+
+    const updateTop = () => {
+      const height = Math.ceil(toolbar.getBoundingClientRect().height);
+      app.style.setProperty("--editor-toolbar-height", `${height}px`);
+    };
+
+    updateTop();
+
+    const observer = new ResizeObserver(updateTop);
+
+    observer.observe(toolbar);
+    window.addEventListener("resize", updateTop);
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", updateTop);
+      app.style.removeProperty("--editor-toolbar-height");
+    };
+  }, []);
+
+  function resetDrag() {
+    setDraggedId(null);
+    setHoveredId(null);
+  }
+
+  function handleDragStart(event, shapeId, isLocked) {
+    if (isLocked) {
+      event.preventDefault();
+      return;
+    }
+
+    setDraggedId(shapeId);
+
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", shapeId);
+  }
+
+  function handleDragOver(event, shapeId, isLocked) {
+    if (!draggedId || isLocked) return;
+
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+
+    setHoveredId(shapeId);
+  }
+
+  function handleDrop(event, shapeId) {
+    event.preventDefault();
+
+    const source = event.dataTransfer.getData("text/plain") || draggedId;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const placeBelow = event.clientY > bounds.top + bounds.height / 2;
+
+    if (source && source !== shapeId) {
+      onReorderLayers?.(source, shapeId, placeBelow);
+    }
+
+    resetDrag();
+  }
+
+  function stopPropagation(event) {
+    event.stopPropagation();
+  }
+
   return (
     <>
       <button
-        className={showObjectsPanel ? "objects-side-toggle open" : "objects-side-toggle closed"}
+        className={`objects-side-toggle ${showObjectsPanel ? "open" : "closed"}`}
         type="button"
         onClick={() => setShowObjectsPanel((prev) => !prev)}
-        title={showObjectsPanel ? "Skryť panel objektov" : "Zobraziť panel objektov"}
+        title={
+          showObjectsPanel
+            ? "Skryť panel objektov"
+            : "Zobraziť panel objektov"
+        }
       >
         {showObjectsPanel ? <PanelRightClose /> : <PanelRightOpen />}
       </button>
 
-      <aside className={showObjectsPanel ? "objects-panel open" : "objects-panel collapsed"}>
+      <aside
+        className={`objects-panel ${showObjectsPanel ? "open" : "collapsed"}`}
+      >
         <div className="objects-panel-header">
           <strong>Objekty a vrstvy</strong>
 
@@ -60,120 +136,141 @@ export default function ObjectsPanel({
         </div>
 
         {panelShapes.length === 0 && (
-          <div className="objects-empty">Zatiaľ tu nie sú žiadne objekty.</div>
+          <div className="objects-empty">
+            Zatiaľ tu nie sú žiadne objekty.
+          </div>
         )}
 
         <div className="objects-list">
           {panelShapes
             .map((shape, index) => ({ shape, index }))
             .reverse()
-            .map(({ shape, index }) => (
-              <div
-                key={shape.id}
-                className={[
-                  "objects-item",
-                  selectedId === shape.id ? "selected" : "",
-                  hoveredId === shape.id && draggedId !== shape.id ? "drop-target" : "",
-                  draggedId === shape.id ? "dragged" : ""
-                ].filter(Boolean).join(" ")}
-                draggable={!lockedShapeIds.includes(shape.id)}
-                onDragStart={(event) => {
-                  if (lockedShapeIds.includes(shape.id)) { event.preventDefault(); return; }
-                  setDraggedId(shape.id);
-                  event.dataTransfer.effectAllowed = "move";
-                  event.dataTransfer.setData("text/plain", shape.id);
-                }}
-                onDragOver={(event) => {
-                  if (!draggedId || lockedShapeIds.includes(shape.id)) return;
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = "move";
-                  setHoveredId(shape.id);
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  const source = event.dataTransfer.getData("text/plain") || draggedId;
-                  const bounds = event.currentTarget.getBoundingClientRect();
-                  // Upper half: place this layer above the hovered layer.
-                  const placeBelow = event.clientY > bounds.top + bounds.height / 2;
-                  if (source && source !== shape.id) onReorderLayers?.(source, shape.id, placeBelow);
-                  setDraggedId(null);
-                  setHoveredId(null);
-                }}
-                onDragEnd={() => { setDraggedId(null); setHoveredId(null); }}
-              >
-                <span className="objects-drag-handle" title="Potiahni objekt vyššie alebo nižšie">
-                  <GripVertical size={15} />
-                </span>
-                <button
-                  className="objects-thumbnail-button"
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onSelectShape(shape.id);
-                  }}
-                  title="Vybrať objekt"
-                >
-                  <ShapeThumbnail shape={shape} />
-                </button>
+            .map(({ shape, index }) => {
+              const isLocked = lockedShapeIds.includes(shape.id);
+              const isVisible = shape.visible !== false;
+              const isDragged = draggedId === shape.id;
+              const isHovered = hoveredId === shape.id && !isDragged;
 
-                <input
-                  className="objects-rename-input"
-                  value={shape.name ?? getShapeDefaultLabel(shape, index)}
-                  onChange={(event) => onRenameShape(shape.id, event.target.value)}
-                  onFocus={(event) => {
-                    event.stopPropagation();
-                    onFocusInput(shape.id);
-                  }}
-                  title="Premenovať objekt"
-                />
+              const className = [
+                "objects-item",
+                selectedId === shape.id ? "selected" : "",
+                isHovered ? "drop-target" : "",
+                isDragged ? "dragged" : ""
+              ]
+                .filter(Boolean)
+                .join(" ");
 
+              return (
                 <div
-                  className="objects-actions-row"
-                  onMouseDown={(event) => event.stopPropagation()}
-                  onClick={(event) => event.stopPropagation()}
+                  key={shape.id}
+                  className={className}
+                  draggable={!isLocked}
+                  onDragStart={(event) =>
+                    handleDragStart(event, shape.id, isLocked)
+                  }
+                  onDragOver={(event) =>
+                    handleDragOver(event, shape.id, isLocked)
+                  }
+                  onDrop={(event) => handleDrop(event, shape.id)}
+                  onDragEnd={resetDrag}
                 >
-                  <MiniButton
-                    title="Skryť / zobraziť"
-                    active={shape.visible !== false}
-                    onClick={() => onToggleVisible(shape.id)}
+                  <span
+                    className="objects-drag-handle"
+                    title="Potiahni objekt vyššie alebo nižšie"
                   >
-                    {shape.visible === false ? <EyeOff /> : <Eye />}
-                  </MiniButton>
+                    <GripVertical size={15} />
+                  </span>
 
-                  <MiniButton title="Duplikovať" onClick={() => onDuplicateShape(shape.id)}>
-                    <Copy />
-                  </MiniButton>
-
-                  <MiniButton title="Vymazať" danger onClick={() => onDeleteShape(shape.id)}>
-                    <Trash2 />
-                  </MiniButton>
-
-                  <MiniDivider />
-
-                  <MiniButton title="O 1 dopredu" onClick={() => onMoveLayer(shape.id, "up")}>
-                    <BringToFront />
-                  </MiniButton>
-
-                  <MiniButton title="O 1 dozadu" onClick={() => onMoveLayer(shape.id, "down")}>
-                    <SendToBack />
-                  </MiniButton>
-
-                  <MiniButton
-                    title="Úplne dopredu"
-                    onClick={() => onMoveLayerToExtreme(shape.id, "front")}
+                  <button
+                    className="objects-thumbnail-button"
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelectShape(shape.id);
+                    }}
+                    title="Vybrať objekt"
                   >
-                    <ChevronsUp />
-                  </MiniButton>
+                    <ShapeThumbnail shape={shape} />
+                  </button>
 
-                  <MiniButton
-                    title="Úplne dozadu"
-                    onClick={() => onMoveLayerToExtreme(shape.id, "back")}
+                  <input
+                    className="objects-rename-input"
+                    value={shape.name ?? getShapeDefaultLabel(shape, index)}
+                    onChange={(event) =>
+                      onRenameShape(shape.id, event.target.value)
+                    }
+                    onFocus={(event) => {
+                      event.stopPropagation();
+                      onFocusInput(shape.id);
+                    }}
+                    title="Premenovať objekt"
+                  />
+
+                  <div
+                    className="objects-actions-row"
+                    onMouseDown={stopPropagation}
+                    onClick={stopPropagation}
                   >
-                    <ChevronsDown />
-                  </MiniButton>
+                    <MiniButton
+                      title="Skryť / zobraziť"
+                      active={isVisible}
+                      onClick={() => onToggleVisible(shape.id)}
+                    >
+                      {isVisible ? <Eye /> : <EyeOff />}
+                    </MiniButton>
+
+                    <MiniButton
+                      title="Duplikovať"
+                      onClick={() => onDuplicateShape(shape.id)}
+                    >
+                      <Copy />
+                    </MiniButton>
+
+                    <MiniButton
+                      title="Vymazať"
+                      danger
+                      onClick={() => onDeleteShape(shape.id)}
+                    >
+                      <Trash2 />
+                    </MiniButton>
+
+                    <MiniDivider />
+
+                    <MiniButton
+                      title="O 1 dopredu"
+                      onClick={() => onMoveLayer(shape.id, "up")}
+                    >
+                      <BringToFront />
+                    </MiniButton>
+
+                    <MiniButton
+                      title="O 1 dozadu"
+                      onClick={() => onMoveLayer(shape.id, "down")}
+                    >
+                      <SendToBack />
+                    </MiniButton>
+
+                    <MiniButton
+                      title="Úplne dopredu"
+                      onClick={() =>
+                        onMoveLayerToExtreme(shape.id, "front")
+                      }
+                    >
+                      <ChevronsUp />
+                    </MiniButton>
+
+                    <MiniButton
+                      title="Úplne dozadu"
+                      onClick={() =>
+                        onMoveLayerToExtreme(shape.id, "back")
+                      }
+                    >
+                      <ChevronsDown />
+                    </MiniButton>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
         </div>
       </aside>
     </>
@@ -181,18 +278,25 @@ export default function ObjectsPanel({
 }
 
 function MiniButton({ title, onClick, children, active, danger }) {
+  function stopEvent(event) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
   return (
     <button
-      className={["objects-mini-button", active ? "active" : "", danger ? "danger" : ""].join(" ")}
+      className={[
+        "objects-mini-button",
+        active ? "active" : "",
+        danger ? "danger" : ""
+      ]
+        .filter(Boolean)
+        .join(" ")}
       type="button"
       title={title}
-      onMouseDown={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-      }}
+      onMouseDown={stopEvent}
       onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
+        stopEvent(event);
         onClick?.();
       }}
     >

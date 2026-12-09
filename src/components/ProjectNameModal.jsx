@@ -6,9 +6,22 @@ export default function ProjectNameModal({
   onConfirm,
   onCancel
 }) {
+  function handleKeyDown(event) {
+    if (event.key === "Enter") {
+      onConfirm();
+    }
+
+    if (event.key === "Escape") {
+      onCancel();
+    }
+  }
+
   return (
     <div className="modal-backdrop" onMouseDown={onCancel}>
-      <div className="modal-card" onMouseDown={(event) => event.stopPropagation()}>
+      <div
+        className="modal-card"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
         <div className="modal-icon">💾</div>
 
         <h2 className="modal-title">{title}</h2>
@@ -19,25 +32,25 @@ export default function ProjectNameModal({
           className="modal-input"
           value={value}
           onChange={(event) => setValue(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              onConfirm();
-            }
-
-            if (event.key === "Escape") {
-              onCancel();
-            }
-          }}
+          onKeyDown={handleKeyDown}
           autoFocus
           placeholder="napr. projekt"
         />
 
         <div className="modal-actions">
-          <button className="modal-secondary-button" type="button" onClick={onCancel}>
+          <button
+            className="modal-secondary-button"
+            type="button"
+            onClick={onCancel}
+          >
             Zrušiť
           </button>
 
-          <button className="modal-primary-button" type="button" onClick={onConfirm}>
+          <button
+            className="modal-primary-button"
+            type="button"
+            onClick={onConfirm}
+          >
             Uložiť
           </button>
         </div>
