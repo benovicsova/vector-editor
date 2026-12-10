@@ -1,4 +1,4 @@
-import { UserPlus, LinkInterlocked } from "lucide-react";
+import { UserPlus, Link2 } from "lucide-react";
 import { ToolbarGroup, IconButton } from "./ToolbarControls";
 
 function ParticipantAvatar({ participant, title }) {
@@ -32,7 +32,8 @@ export default function ToolbarRoomTools({
       </IconButton>
 
       <IconButton onClick={onJoinRoom} title="Pripojiť sa k miestnosti">
-        <LinkInterlocked />
+        <Link2 />
+        
       </IconButton>
 
       {roomId && (
